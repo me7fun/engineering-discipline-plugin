@@ -10,7 +10,7 @@
     {
       "name": "engineering-discipline",
       "source": "./plugins/engineering-discipline",
-      "description": "不分專案的工作紀律：修改前先畫機制（機制筆記、範圍三問、驗證要實際跑、派工與收工閘門）；糾正變檢查；派 agent 明寫模型"
+      "description": "不分專案的工作紀律：修改前先畫機制（機制筆記、範圍三問、驗證要實際跑、派工與收工閘門）；糾正變檢查；主對話規劃、實作派 agent；派 agent 明寫模型"
     }
   ]
 }
