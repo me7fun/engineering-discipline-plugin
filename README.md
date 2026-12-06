@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收五组规则，另附一个回覆风格：
+目前收五组规则，另附一个回覆风格与一个操控 Edge 的工具：
 
 ### 一、修改前先画机制
 
@@ -52,6 +52,10 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 `output-styles/concise-plain.md`：最后一则讯息要能单独看懂、逐件列完、结尾总结、用词白话。装了 plugin 后在 `/config` 的 Output style 选 `engineering-discipline:精简白话`，或在 settings 写 `"outputStyle": "engineering-discipline:精简白话"`。「最后一则逐件列完」只写在这里，开场注入不重复。
 
+### 操控 Edge
+
+Claude Code 本身没有内建浏览器工具，Claude in Chrome 只支援 Chrome。`/engineering-discipline:edge-browser` 附 `edge-cdp.js`（纯 node，Node 22+，不用装套件）：启动一个开着遥控埠的独立 Edge，开分页、截图、点击、输入、执行 JS；规则包括独立设定资料夹、只动自己开的分页、不杀全部 Edge。
+
 新增通用规则时照同一个做法：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
 
 ## 目录
@@ -74,6 +78,9 @@ engineering-discipline-plugin/
     └── skills/
         ├── mechanism-note/SKILL.md      /engineering-discipline:mechanism-note
         ├── close/SKILL.md               /engineering-discipline:close（结案检查）
+        ├── edge-browser/                /engineering-discipline:edge-browser（操控 Edge）
+        │   ├── SKILL.md
+        │   └── edge-cdp.js              纯 node 的 DevTools Protocol 工具
         └── decision-report/             /engineering-discipline:decision-report（决策报告）
             ├── SKILL.md
             ├── build.py                 截图内嵌成单档 HTML
