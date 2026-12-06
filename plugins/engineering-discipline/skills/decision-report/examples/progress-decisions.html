@@ -1,0 +1,258 @@
+<!-- 版型範例：決策與進度報告（頁首三個數字可點、已處理的濃縮成一塊、選項用 a／b／c）。內容全部是虛構的（假想的「網購平台結帳流程改版」），只當版型參考，不對應任何真實專案。主體在 <main> 裡；樣式在最上面的 <style>。 -->
+<title>結帳流程改版決策單（虛構範例）</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* 版面：單欄決策單。頁首三個數字 → A 要拍板的 → B 知識庫提案 → C 現況表 */
+  :root {
+    --ground: #F2F4F6;
+    --surface: #FFFFFF;
+    --surface-2: #E9EDF1;
+    --ink: #1B2430;
+    --ink-2: #4E5A68;
+    --muted: #7B8896;
+    --line: #D6DCE3;
+    --accent: #3E5C9A;
+    --accent-ink: #2D4578;
+    --decide: #B8790F;
+    --decide-bg: #FBF3E2;
+    --wiki: #2E7D5B;
+    --wiki-bg: #E6F3EC;
+    --done: #3D6DB5;
+    --done-bg: #E8EFF9;
+    --hold: #6F7C89;
+    --hold-bg: #EDF0F3;
+    --first: #B8322E;
+    --first-bg: #FBE9E8;
+    --shadow: 0 1px 2px rgba(27,36,48,.06), 0 8px 24px -12px rgba(27,36,48,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #12171E; --surface: #1A212B; --surface-2: #232C38;
+      --ink: #E6EAF0; --ink-2: #B4BDC8; --muted: #8894A2; --line: #2E3843;
+      --accent: #8FA8E0; --accent-ink: #B4C6F0;
+      --decide: #E0A63A; --decide-bg: #2E2614;
+      --wiki: #5CC08F; --wiki-bg: #15291F;
+      --done: #7FA6E8; --done-bg: #17223A;
+      --hold: #98A4B1; --hold-bg: #222A33;
+      --first: #F07A76; --first-bg: #331A19;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #12171E; --surface: #1A212B; --surface-2: #232C38;
+    --ink: #E6EAF0; --ink-2: #B4BDC8; --muted: #8894A2; --line: #2E3843;
+    --accent: #8FA8E0; --accent-ink: #B4C6F0;
+    --decide: #E0A63A; --decide-bg: #2E2614;
+    --wiki: #5CC08F; --wiki-bg: #15291F;
+    --done: #7FA6E8; --done-bg: #17223A;
+    --hold: #98A4B1; --hold-bg: #222A33;
+    --first: #F07A76; --first-bg: #331A19;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--ground); color: var(--ink);
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    font-size: 15px; line-height: 1.7; -webkit-font-smoothing: antialiased;
+  }
+  main {
+    max-width: 780px; margin: 0 auto; padding-block: 32px 80px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  h1, h2, h3 { font-family: "Noto Serif TC", "Noto Sans TC", serif; text-wrap: balance; margin: 0; }
+  h1 { font-size: 30px; font-weight: 900; line-height: 1.25; }
+  h2 { font-size: 21px; font-weight: 700; }
+  h3 { font-size: 17px; font-weight: 700; }
+  p { margin: 0; }
+  code { font-family: "JetBrains Mono", Consolas, monospace; font-size: .86em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+
+  .eyebrow { font-size: 12px; letter-spacing: .12em; color: var(--muted); font-weight: 500; }
+  header { display: flex; flex-direction: column; gap: 10px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+  header p { color: var(--ink-2); max-width: 60ch; }
+
+  .tally { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  .tally > a { display: block; color: inherit; text-decoration: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+  .tally > a:hover { border-color: var(--accent); }
+  .tally > a:focus-visible, a.jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tally i { display: block; font-style: normal; font-size: 11.5px; color: var(--accent); margin-top: 2px; }
+  a.jump { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+  section[id], article[id] { scroll-margin-top: 14px; }
+  .tally b { display: block; font-family: "Noto Serif TC", serif; font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tally span { font-size: 12.5px; color: var(--muted); }
+  .tally .d b { color: var(--decide); } .tally .w b { color: var(--wiki); } .tally .k b { color: var(--done); }
+
+  section { margin-top: 44px; display: flex; flex-direction: column; gap: 14px; }
+  .sec-head { display: flex; flex-direction: column; gap: 4px; }
+  .sec-head p { color: var(--ink-2); max-width: 62ch; }
+
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+  .item-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px 10px; }
+  .item-head h3 { flex: 1; min-width: 0; }
+  .who { flex-shrink: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; padding: 3px 9px; border-radius: 999px; white-space: nowrap; margin-top: 3px; }
+  .who.you { background: var(--decide-bg); color: var(--decide); }
+  .who.first { background: var(--first-bg); color: var(--first); }
+  .who.wiki { background: var(--wiki-bg); color: var(--wiki); }
+  .who.done { background: var(--done-bg); color: var(--done); }
+  .item-body { padding: 0 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .fact { font-size: 13.5px; color: var(--ink-2); border-left: 2px solid var(--line); padding-left: 12px; }
+  .opts, .list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .opts li, .list li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: baseline; font-size: 14px; }
+  .list.wide li { grid-template-columns: 34px 1fr; }
+  .opts li > span:last-child, .list li > span:last-child { min-width: 0; }
+  .opts .k, .list .k { font-family: "JetBrains Mono", "Noto Sans TC", monospace; font-weight: 600; color: var(--accent-ink); }
+  .rec { color: var(--wiki); font-weight: 700; font-size: 12px; margin-left: 6px; white-space: nowrap; }
+  .compact { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+  .compact li { display: grid; grid-template-columns: 40px 1fr; gap: 8px; align-items: baseline; font-size: 13.5px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .compact li:last-child { border-bottom: 0; }
+  .compact li > span:last-child { min-width: 0; color: var(--ink-2); }
+  .compact .k { font-family: "JetBrains Mono", "Noto Sans TC", monospace; font-weight: 600; color: var(--accent-ink); }
+  .wiki-target { font-size: 12.5px; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12px; letter-spacing: .06em; color: var(--muted); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbl { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .st { font-weight: 700; white-space: nowrap; }
+  .st.ok { color: var(--wiki); } .st.hold { color: var(--hold); } .st.wait { color: var(--decide); }
+
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+  @media (max-width: 520px) { .tally { gap: 6px; } .tally > a { padding: 10px; } h1 { font-size: 25px; } .item-head { flex-direction: column; gap: 6px; } .who { margin-top: 0; } }
+</style>
+
+<main>
+<header>
+  <p class="eyebrow">結帳流程改版 · 第二階段：版面定稿中 · 2026-03-14（虛構範例）</p>
+  <h1>結帳流程改版：等你決定的事</h1>
+  <p>現在有 2 件等你決定：<a class="jump" href="#a3">A3 運費怎麼顯示</a>（已補上「兩邊都不動會怎樣」），以及 <a class="jump" href="#a8">A8 優惠碼輸入框放哪裡</a>。其餘 6 件已處理，收在<a class="jump" href="#done">下面一塊</a>。</p>
+  <p>另外請你抽空貼一次最近一週的結帳轉換率截圖；拿到數字之前，我不開第三階段的付款頁改版。</p>
+  <div class="tally">
+    <a class="d" href="#a3"><b>2</b><span>待決策（A3、A8，都是你）</span><i>跳到 ↓</i></a>
+    <a class="w" href="#wiki"><b>1</b><span>知識庫提案待同意</span><i>跳到 ↓</i></a>
+    <a class="k" href="#done"><b>6</b><span>已處理（A 4 件、W 2 條）</span><i>跳到 ↓</i></a>
+  </div>
+</header>
+
+<!-- ============ A 決策 ============ -->
+<section id="decide">
+  <div class="sec-head">
+    <p class="eyebrow">A · 要拍板的</p>
+    <h2>2 件待決定：A3、A8</h2>
+    <p>回覆用編號就好，例如「A3 c、A8 a、W3 同意」。</p>
+  </div>
+
+  <article class="item" id="a3">
+    <div class="item-head"><h3>A3 · 運費要在哪一步才讓買家看到</h3><span class="who first">待你決定</span></div>
+    <div class="item-body">
+      <p><strong>這在問什麼。</strong>現在買家要走到最後一步「確認訂單」才看得到運費。有些買家加進購物車時以為免運，最後一步才發現要付 60 元，直接關掉頁面。這次改版可以把運費提早顯示，但提早到哪一步，會影響版面和後端查詢的次數。</p>
+      <p><strong>現在有兩個問題。</strong></p>
+      <ul class="list">
+        <li><span class="k">1</span><span>購物車頁的客服回報裡，「為什麼最後多了運費」是最常見的一類問題，但沒有人量過有多少買家是因為這樣放棄結帳。</span></li>
+        <li><span class="k">2</span><span>運費要看收件地址才算得準。買家還沒填地址時，只能顯示「最低 0 元、最高 120 元」這種範圍，不夠明確。</span></li>
+      </ul>
+      <p><strong>為什麼不能直接全部提早。</strong>在購物車頁就算運費，等於每次買家改數量都要問一次物流系統，查詢量會變成現在的好幾倍；而且地址還沒填，算出來也只是範圍。</p>
+      <p><strong>如果兩邊都不動，會怎樣。</strong>就是現在的樣子：運費到最後一步才出現。不會壞、也不會多花錢，只是「最後一步才發現運費而放棄」的買家會繼續存在，數量不明。選項 c 等於先把「買家從哪一步離開」量清楚，再決定要不要提早。</p>
+      <ul class="opts">
+        <li><span class="k">a</span><span><b>改什麼：</b>購物車頁就顯示運費範圍（「運費 0～120 元，填地址後確認」）。<br><b>範圍：</b>購物車頁 1 個版面、後端加一支只回傳範圍的簡單查詢（不查物流系統）。<br><b>結果：</b>買家提早知道有運費，但範圍太寬可能反而讓人猶豫；要看兩週的數據才知道好壞。</span></li>
+        <li><span class="k">b</span><span><b>改什麼：</b>在「填收件地址」那一步的下方，即時顯示算好的運費。<br><b>範圍：</b>地址頁 1 個版面、每次地址變動查一次物流系統（買家填完才查，量不大）。<br><b>結果：</b>運費精準，比最後一步早一步；但沒填地址的買家還是看不到。</span></li>
+        <li><span class="k">c</span><span><b>改什麼：</b>版面都不動，先加一個「買家在哪一步離開」的簡單記錄，跑兩週。<br><b>範圍：</b>前端 3 個埋點、後端 0 改動，結帳版面完全不變。<br><b>結果：</b>兩週後有真實數字，再決定走 a 或 b；代價是這次改版不會解掉運費驚嚇的問題。<span class="rec">建議</span></span></li>
+      </ul>
+      <p class="fact">建議 c 的理由：目前沒有任何數字說明「運費驚嚇」到底造成多少放棄，貿然改版面可能白做。埋點成本很低，兩週後再選 a 或 b 也不會更慢。選 c 的話，我會把埋點需求寫進規格，並在兩週後主動回報數字。</p>
+    </div>
+  </article>
+
+  <article class="item" id="a8">
+    <div class="item-head"><h3>A8 · 優惠碼輸入框要放在哪裡</h3><span class="who you">你</span></div>
+    <div class="item-body">
+      <p><strong>現況。</strong>優惠碼輸入框現在放在結帳頁最上方，很顯眼。設計同事觀察到：有些買家看到框，會跑去別的網站找優惠碼，結果一去不回。但另一方面，真的有優惠碼的買家，找不到框也會很不滿。</p>
+      <p><strong>不決定會怎樣。</strong>維持現在的位置，版面照舊，原本的行為不變。這件不急，但第二階段的版面稿要先定位置才能收尾。</p>
+      <ul class="opts">
+        <li><span class="k">a</span><span>改成預設收合的「有優惠碼嗎？」連結，點了才展開。範圍：結帳頁 1 個版面；結果：框不再吸引目光，真的有碼的人多點一下。<span class="rec">建議</span></span></li>
+        <li><span class="k">b</span><span>維持現狀，輸入框放最上方。範圍：0 改動；結果：行為不變，之後有數據再議。</span></li>
+        <li><span class="k">c</span><span>移到付款方式的正上方，一直顯示。範圍：結帳頁 1 個版面；結果：位置比較靠近「付錢」，但買家看到它的時機更接近放棄點。</span></li>
+      </ul>
+    </div>
+  </article>
+</section>
+
+<!-- ============ B wiki ============ -->
+<section id="wiki">
+  <div class="sec-head">
+    <p class="eyebrow">B · 建議改知識庫的</p>
+    <h2>1 條待同意：W3</h2>
+    <p>你說「好」我才寫；寫進去的主述句會是通用做法，不是這一次的個案。</p>
+  </div>
+
+  <article class="item" id="w3">
+    <div class="item-head"><h3>W3 · 表單欄位改版前，先列出所有「讀這個欄位的地方」</h3><span class="who wiki">design-checklist.md</span></div>
+    <div class="item-body">
+      <p><strong>這是什麼。</strong>結帳表單的「電話」欄位改成選填時，除了前端驗證，客服系統的簡訊通知、物流單列印、發票開立三個地方也在讀這個欄位。只改前端，其他三處在空值時會出錯。</p>
+      <p><strong>為什麼值得記。</strong>每次改欄位的必填與選填，都會碰到同一件事：欄位的使用者不只畫面。不記的話，下次改別的欄位又得靠出事才發現。</p>
+      <p class="wiki-target">建議寫進：<code>design-checklist.md</code>「表單改版」一節，新增一條「列出所有讀取該欄位的模組並逐一確認空值行為」。</p>
+    </div>
+  </article>
+</section>
+
+<!-- ============ 已處理（濃縮） ============ -->
+<section id="done">
+  <div class="sec-head">
+    <p class="eyebrow">已處理</p>
+    <h2>6 件：A 4 件、W 2 條</h2>
+    <p>每件一行。要看哪一件的細節，跟我說編號。</p>
+  </div>
+  <article class="item">
+    <div class="item-body" style="padding-top:10px">
+      <ul class="compact">
+        <li><span class="k">A1</span><span>結帳要不要改成單頁：維持三步，不合併；只把第二步和第三步的標題改得更清楚。</span></li>
+        <li><span class="k">A2</span><span>訪客結帳要不要強迫註冊：不強迫；結帳完成頁加一個「用這組資料建立帳號」的按鈕。</span></li>
+        <li><span class="k">A4</span><span>付款失敗的錯誤訊息要多白話：改用白話兩句（原因＋下一步），不顯示銀行代碼。</span></li>
+        <li><span class="k">A5</span><span>手機版底部固定「下一步」按鈕：做，高度固定 56 像素，避開瀏覽器的手勢區。</span></li>
+        <li><span class="k">W1</span><span>設計規範頁：按鈕觸控範圍至少 44 像素。已寫入。</span></li>
+        <li><span class="k">W2</span><span>驗收清單頁：改版前要先截下舊版畫面當對照。已寫入。</span></li>
+      </ul>
+    </div>
+  </article>
+</section>
+
+<!-- ============ C 現況 ============ -->
+<section id="progress">
+  <div class="sec-head">
+    <p class="eyebrow">C · 目前做到哪</p>
+    <h2>三個階段的進度</h2>
+  </div>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>階段</th><th>狀態</th><th>一句話</th></tr></thead>
+      <tbody>
+        <tr><td>1 現況盤點</td><td class="st ok">完成</td><td>整理出 14 個結帳相關畫面與 9 個放棄點，每個都附截圖。</td></tr>
+        <tr><td>2 版面稿：購物車與地址頁</td><td class="st ok">完成</td><td>兩頁都有手機與桌機版，設計同事已看過。</td></tr>
+        <tr><td>2 版面稿：運費與優惠碼</td><td class="st wait">等你決定</td><td>卡在 A3、A8；決定後約一天可以收尾。</td></tr>
+        <tr><td>3 付款頁改版</td><td class="st hold">未開始</td><td>等第二階段收尾，並拿到最近一週的轉換率數字。</td></tr>
+        <tr><td>3 上線前驗收</td><td class="st hold">未開始</td><td>先在測試環境走完三種付款方式，再小流量上線。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <p>交接檔：<code>docs/handoff/checkout-redesign.md</code>；版面稿：<code>docs/design/checkout/</code>。（皆為虛構路徑）</p>
+  <p>這一頁會隨進度更新，連結不變。</p>
+</footer>
+<script>
+  // 頁內連結：點了捲到對應區塊（不依賴網址的 # 導覽）
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a) return;
+    var el = document.getElementById(a.getAttribute('href').slice(1));
+    if (!el) return;
+    e.preventDefault();
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  });
+</script>
+</main>

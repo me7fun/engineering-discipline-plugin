@@ -1,0 +1,14 @@
+{
+  "template": "round-review.tpl.html",
+  "output": "round-review.html",
+  "images": [
+    {"name": "name_before",   "path": "screenshots/cart-name-before.png"},
+    {"name": "name_ellipsis", "path": "screenshots/cart-name-ellipsis.png", "maxw": 360},
+    {"name": "name_wrap",     "path": "screenshots/cart-name-wrap.png", "maxw": 360},
+    {"name": "name_detail",   "path": "screenshots/cart-name-full.png", "box": [40, 120, 300, 140]},
+    {"name": "btn_before",    "path": "screenshots/cart-before.png", "crop": [0, 0.6, 1, 1]},
+    {"name": "btn_after",     "path": "screenshots/cart-after.png", "crop": [0, 0.6, 1, 1]},
+    {"name": "disc_before",   "path": "screenshots/discount-before.png"},
+    {"name": "disc_after",    "path": "screenshots/discount-after.png"}
+  ]
+}

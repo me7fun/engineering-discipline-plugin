@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收四组规则：
+目前收五组规则，另附一个回覆风格：
 
 ### 一、修改前先画机制
 
@@ -38,6 +38,20 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **规则**：使用者要结案时，先自己跑完四步再一次回报——清本对话产生的一次性残留（不确定来源、可重用、看起来重要的才先问）；盘整个对话还没拍板的 A 决策、没回覆的 W 提案、结案清单没验过的项目、做一半的事；进度档完结就删、还有待办就搬到 `.claude/state/todo.md`；最后给结论「可以关闭对话」或「还不能关＋原因」，要使用者决定的合成一个问题。
 - **检查时机**：手动。使用者输入 `/engineering-discipline:close`，或说「可以结案吗」「收工」「能关对话吗」时载入 skill；没有 hook。
 
+### 五、回答与决策
+
+- **为什么**：推理会绕着眼前个案打转，结论答成别的问题；文件写进修改过程，读的人分不清哪句是现行规则；要使用者决定的事散在对话里，回覆时对不上号。
+- **规则**：
+  - 写结论前重读使用者最初的问题；问通则时主词是流程、规则、模板本身，个案只当例子。
+  - 报告、记忆档、规则档只留正确内容，不写修改过程。
+  - 要决定的事编 A1／选项 a、b、c，提案编 W1，同一任务只增不重用；每件写白话说明与 2～3 个选项。
+  - 累积 4 件以上待决策或使用者要求统整时，用 `/engineering-discipline:decision-report` 出 HTML 报告（版面顺序、可点的数字、浓缩区块、修前修后对比图、主动刷新），附 `build.py` 把截图内嵌成单档 HTML。
+- **检查时机**：开场注入的文字＋skill，没有 hook。
+
+### 回覆风格「精简白话」
+
+`output-styles/concise-plain.md`：最后一则讯息要能单独看懂、逐件列完、结尾总结、用词白话。装了 plugin 后在 `/config` 的 Output style 选 `engineering-discipline:精简白话`，或在 settings 写 `"outputStyle": "engineering-discipline:精简白话"`。「最后一则逐件列完」只写在这里，开场注入不重复。
+
 新增通用规则时照同一个做法：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
 
 ## 目录
@@ -51,30 +65,35 @@ engineering-discipline-plugin/
     ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent) / Stop
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
-    │   ├── session-start.js             开场注入规则文字（≤45 行）
+    │   ├── session-start.js             开场注入规则文字（≤60 行）
     │   ├── edit-gate.js                 动手前闸门
     │   ├── agent-brief-gate.js          派工闸门
     │   ├── stop-gate.js                 收工闸门
     │   └── review-stats.js              检视试行效果用的统计（手动执行）
+    ├── output-styles/concise-plain.md   回覆风格「精简白话」
     └── skills/
         ├── mechanism-note/SKILL.md      /engineering-discipline:mechanism-note
-        └── close/SKILL.md               /engineering-discipline:close（结案检查）
+        ├── close/SKILL.md               /engineering-discipline:close（结案检查）
+        └── decision-report/             /engineering-discipline:decision-report（决策报告）
+            ├── SKILL.md
+            ├── build.py                 截图内嵌成单档 HTML
+            └── examples/                虚构内容的版型范例
 ```
 
 ## 安装
 
 ```
 claude plugin marketplace add me7fun/engineering-discipline-plugin        # 或本机 clone 下来的资料夹路径
-claude plugin install engineering-discipline@engineering-discipline-plugin --scope local   # 在目标专案目录执行
+claude plugin install engineering-discipline@engineering-discipline-plugin --scope user    # 整台电脑的每个专案都生效
 ```
 
-`--scope local` 写进 `<专案>/.claude/settings.local.json`（不进 git）；`--scope project` 会写进会进 git 的 `settings.json`。
+规则本来就不分专案，建议 `--scope user`。只想在单一专案用：在专案目录改用 `--scope local`（写进 `<专案>/.claude/settings.local.json`，不进 git）或 `--scope project`（写进会进 git 的 `settings.json`）。
 
 更新：
 
 ```
 claude plugin marketplace update engineering-discipline-plugin
-claude plugin update engineering-discipline@engineering-discipline-plugin --scope local   # 在目标专案目录执行
+claude plugin update engineering-discipline@engineering-discipline-plugin --scope user
 ```
 
 更新后要重新载入 plugin（开新对话）才生效。

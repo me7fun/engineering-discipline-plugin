@@ -1,0 +1,208 @@
+<!-- 版型範例：修復輪的「修前 vs 修後」對比圖報告。內容全部是虛構的（假想的網購平台「購物車頁面破版修復輪」），只當版型參考。
+     雙大括號包住「IMG:」加名稱的字串是圖片佔位符，由 build.py 依 round-review.manifest.json 換成內嵌的縮圖，輸出單檔 HTML。 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>購物車破版修復輪總整理（虛構範例）</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  :root {
+    --ground: #F2F4F6;
+    --surface: #FFFFFF;
+    --surface-2: #E9EDF1;
+    --ink: #1B2430;
+    --ink-2: #4E5A68;
+    --muted: #8593A2;
+    --line: #D6DCE3;
+    --accent: #0E9AA0;       /* 主色：青色 */
+    --accent-ink: #0A6E72;
+    --decide: #B8790F;       /* 待決策 琥珀 */
+    --decide-bg: #FBF3E2;
+    --wiki: #2E7D5B;         /* 入庫 綠 */
+    --wiki-bg: #E6F3EC;
+    --done: #3D6DB5;
+    --done-bg: #E8EFF9;
+    --hold: #7A8794;
+    --hold-bg: #EDF0F3;
+    --bad: #B8322E;          /* 紅，只用在標示問題處 */
+    --shadow: 0 1px 2px rgba(27,36,48,.06), 0 8px 24px -12px rgba(27,36,48,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #12171E; --surface: #1A212B; --surface-2: #232C38;
+      --ink: #E6EAF0; --ink-2: #B4BDC8; --muted: #7F8B99; --line: #2E3843;
+      --accent: #2FC4C9; --accent-ink: #7EE0E3;
+      --decide: #E0A63A; --decide-bg: #2E2614;
+      --wiki: #5CC08F; --wiki-bg: #15291F;
+      --done: #7FA6E8; --done-bg: #17223A;
+      --hold: #98A4B1; --hold-bg: #222A33;
+      --bad: #F07A76;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #12171E; --surface: #1A212B; --surface-2: #232C38;
+    --ink: #E6EAF0; --ink-2: #B4BDC8; --muted: #7F8B99; --line: #2E3843;
+    --accent: #2FC4C9; --accent-ink: #7EE0E3;
+    --decide: #E0A63A; --decide-bg: #2E2614;
+    --wiki: #5CC08F; --wiki-bg: #15291F;
+    --done: #7FA6E8; --done-bg: #17223A;
+    --hold: #98A4B1; --hold-bg: #222A33;
+    --bad: #F07A76;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--ground); color: var(--ink);
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    font-size: 15px; line-height: 1.7; -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1, h2, h3 { font-family: "Noto Serif TC", "Noto Sans TC", serif; text-wrap: balance; margin: 0; }
+  h1 { font-size: 30px; font-weight: 900; line-height: 1.25; letter-spacing: -.01em; }
+  h2 { font-size: 21px; font-weight: 700; margin-top: 8px; }
+  h3 { font-size: 17px; font-weight: 700; }
+  p { margin: 0; }
+  code, .mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: .88em; }
+  code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--accent-ink); }
+
+  .eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  header { display: flex; flex-direction: column; gap: 10px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+  header p { color: var(--ink-2); max-width: 60ch; }
+
+  .tally { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 20px 0 8px; }
+  .tally div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .tally b { display: block; font-family: "Noto Serif TC", serif; font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tally span { font-size: 12.5px; color: var(--muted); }
+  .tally .d b { color: var(--decide); } .tally .w b { color: var(--wiki); } .tally .k b { color: var(--done); }
+
+  section { margin-top: 44px; display: flex; flex-direction: column; gap: 14px; }
+  .sec-head { display: flex; flex-direction: column; gap: 4px; }
+  .sec-head p { color: var(--ink-2); max-width: 62ch; }
+
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+  .item-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px 10px; }
+  .item-head h3 { flex: 1; }
+  .who { flex-shrink: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; padding: 3px 9px; border-radius: 999px; white-space: nowrap; margin-top: 3px; }
+  .who.you { background: var(--decide-bg); color: var(--decide); }
+  .who.pm { background: var(--hold-bg); color: var(--hold); }
+  .who.wiki { background: var(--wiki-bg); color: var(--wiki); }
+  .who.done { background: var(--done-bg); color: var(--done); }
+  .item-body { padding: 0 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .plain { color: var(--ink); }
+  .plain strong { font-weight: 700; }
+  .fact { font-size: 13.5px; color: var(--ink-2); border-left: 2px solid var(--line); padding-left: 12px; }
+  .opts { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .opts li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: baseline; font-size: 14px; }
+  .opts .k { font-family: "JetBrains Mono", monospace; font-weight: 600; color: var(--accent-ink); }
+  .opts .rec { color: var(--wiki); font-weight: 700; font-size: 12px; margin-left: 6px; }
+
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cmp figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  .cmp img, .single img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--line); background: #000; }
+  figcaption { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+  figcaption b { color: var(--ink); }
+  figcaption .bad { color: var(--bad); font-weight: 700; } figcaption .ok { color: var(--wiki); font-weight: 700; }
+  .single { display: flex; flex-direction: column; gap: 6px; }
+  @media (max-width: 520px) { .cmp { grid-template-columns: 1fr; } .tally { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .tally div { padding: 10px; } h1 { font-size: 26px; } }
+
+  .wiki-target { font-size: 12.5px; color: var(--muted); }
+  .wiki-target code { font-size: 12px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; letter-spacing: .06em; color: var(--muted); font-weight: 500; }
+  .tbl { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .st { font-weight: 700; white-space: nowrap; }
+  .st.ok { color: var(--wiki); } .st.hold { color: var(--hold); } .st.wait { color: var(--decide); }
+
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+</style>
+
+<main>
+<header>
+  <p class="eyebrow">購物車頁 · 破版修復輪 · 2026-03-14（虛構範例）</p>
+  <h1>購物車頁面破版修復輪總整理</h1>
+  <p>這一輪處理 3 張回報：商品名稱太長把價格擠出畫面、手機版「結帳」按鈕被底部工具列蓋住、優惠券折扣欄位數字重疊。下面每一件都放「修前」與「修後」的實際畫面對照，並分成<strong>要你拍板的</strong>與<strong>已經修好只需知道的</strong>。</p>
+  <div class="tally">
+    <div class="d"><b>1</b><span>待決策（你）</span></div>
+    <div class="w"><b>1</b><span>知識庫提案</span></div>
+    <div class="k"><b>2</b><span>已修好、驗證通過</span></div>
+  </div>
+</header>
+
+<!-- ============ A 決策 ============ -->
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">A · 要拍板的</p>
+    <h2>先由你決定的 1 件</h2>
+    <p>回覆用編號就好，例如「A1 a」。</p>
+  </div>
+
+  <article class="item">
+    <div class="item-head"><h3>A1 · 商品名稱太長時，要截斷還是換行</h3><span class="who you">你 / 設計</span></div>
+    <div class="item-body">
+      <p class="plain">問題是商品名稱超過 40 個字時，名稱欄會撐開，把右邊的價格擠到畫面外面。<strong>兩種修法都能讓價格回來</strong>，差別在名稱怎麼呈現：截斷成一行加「…」，或最多換成兩行。程式兩種都做好了預覽，要由你挑一種。</p>
+      <div class="cmp">
+        <figure><img src="{{IMG:name_before}}" alt="修前：價格被擠出畫面"><figcaption><b>修前（回報原圖）</b>：名稱撐滿整列，<span class="bad">價格欄完全看不到</span>。</figcaption></figure>
+        <figure><img src="{{IMG:name_ellipsis}}" alt="修法 A：截斷成一行"><figcaption><b>修法 A・截斷成一行</b>：<span class="ok">價格回到右側</span>，但名稱後半看不到。</figcaption></figure>
+      </div>
+      <div class="cmp">
+        <figure><img src="{{IMG:name_wrap}}" alt="修法 B：最多兩行"><figcaption><b>修法 B・最多兩行</b>：<span class="ok">名稱較完整、價格也在</span>，但每列變高，購物車看起來比較長。</figcaption></figure>
+        <figure><img src="{{IMG:name_detail}}" alt="名稱欄放大"><figcaption><b>名稱欄放大看</b>：截斷處的省略號與價格之間，各留 8 像素空隙。</figcaption></figure>
+      </div>
+      <ul class="opts">
+        <li><span class="k">a</span><span>截斷成一行（修法 A）。版面最整齊；點商品名稱可以看完整名稱。<span class="rec">建議</span></span></li>
+        <li><span class="k">b</span><span>最多兩行（修法 B）。資訊較完整，購物車列表會變長。</span></li>
+      </ul>
+    </div>
+  </article>
+</section>
+
+<!-- ============ B Wiki ============ -->
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">B · 知識庫</p>
+    <h2>建議寫進知識庫的 1 條</h2>
+    <p>你說「好」我才寫，寫進去的主述句會是通用做法，不是這一次的個案。</p>
+  </div>
+
+  <article class="item">
+    <div class="item-head"><h3>W1 · 版面測試要用「最長的文字」，不要只用示範資料</h3><span class="who wiki">layout-testing.md</span></div>
+    <div class="item-body">
+      <p class="plain">這次的破版，示範資料裡的商品名稱都只有 10 幾個字，所以版面稿一直看起來沒問題；真實商品名稱最長到 60 個字才出事。規則：每個會顯示使用者內容的欄位，驗收時至少要用「最長的真實資料」與「空值」各看一次。不記的話，下一個有文字欄位的畫面還是會等上線後才破版。</p>
+      <p class="wiki-target">來源：本輪第 1 張回報。</p>
+    </div>
+  </article>
+</section>
+
+<!-- ============ C 已完成 ============ -->
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">C · 已完成</p>
+    <h2>3 張回報現況</h2>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>#</th><th>標題</th><th>狀態</th><th>一句話</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">101</td><td>商品名稱太長，價格被擠出畫面</td><td class="st wait">等處置</td><td>兩種修法已備好（A1）</td></tr>
+      <tr><td class="mono">102</td><td>手機版結帳按鈕被底部工具列蓋住</td><td class="st ok">已修・驗證 PASS</td><td>頁面底部加留白</td></tr>
+      <tr><td class="mono">103</td><td>折扣欄位數字重疊</td><td class="st ok">已修・驗證 PASS</td><td>欄位改成固定寬度並靠右對齊</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="cmp" style="margin-top:6px">
+    <figure><img src="{{IMG:btn_before}}" alt="修前：按鈕被蓋住"><figcaption><b>#102 修前</b>：「結帳」按鈕下半被底部工具列<span class="bad">蓋住一半</span>，點不到。</figcaption></figure>
+    <figure><img src="{{IMG:btn_after}}" alt="修後：按鈕完整"><figcaption><b>#102 修後</b>：<span class="ok">按鈕完整露出</span>，與工具列之間留 16 像素。</figcaption></figure>
+  </div>
+  <div class="cmp">
+    <figure><img src="{{IMG:disc_before}}" alt="修前：數字重疊"><figcaption><b>#103 修前</b>：折扣金額與小計<span class="bad">疊在同一個位置</span>，兩個數字都讀不清楚。</figcaption></figure>
+    <figure><img src="{{IMG:disc_after}}" alt="修後：數字分開"><figcaption><b>#103 修後</b>：<span class="ok">兩個數字各自靠右、不重疊</span>；用 6 位數金額也測過。</figcaption></figure>
+  </div>
+</section>
+
+<footer>
+  <p>進度正本：<code>docs/triage/cart-layout.md</code>。證據截圖：<code>screenshots/</code>。（皆為虛構路徑）</p>
+  <p>本頁只整理，不含任何已執行的上線動作；發佈仍等你當次明說。</p>
+</footer>
+</main>
