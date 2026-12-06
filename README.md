@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收三组规则：
+目前收四组规则：
 
 ### 一、修改前先画机制
 
@@ -32,6 +32,12 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **规则**：同一件事被纠正第二次，或总帐出现「旧问题重开」时，要提文字规则或知识提案之前，先想能不能做成自动检查（lint、测试、hook），能就改提这个；加任何 hook 或检查都要用户当次同意；做不成自动检查的才写成文字。
 - **检查时机**：目前只有开场注入的文字，没有 hook。
 
+### 四、结案检查
+
+- **为什么**：对话结束时常留下暂存脚本、截图、debug log、没拍板的决策和完结了还没删的进度档；逐项问使用者又很烦。
+- **规则**：使用者要结案时，先自己跑完四步再一次回报——清本对话产生的一次性残留（不确定来源、可重用、看起来重要的才先问）；盘整个对话还没拍板的 A 决策、没回覆的 W 提案、结案清单没验过的项目、做一半的事；进度档完结就删、还有待办就搬到 `.claude/state/todo.md`；最后给结论「可以关闭对话」或「还不能关＋原因」，要使用者决定的合成一个问题。
+- **检查时机**：手动。使用者输入 `/engineering-discipline:close`，或说「可以结案吗」「收工」「能关对话吗」时载入 skill；没有 hook。
+
 新增通用规则时照同一个做法：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
 
 ## 目录
@@ -50,7 +56,9 @@ engineering-discipline-plugin/
     │   ├── agent-brief-gate.js          派工闸门
     │   ├── stop-gate.js                 收工闸门
     │   └── review-stats.js              检视试行效果用的统计（手动执行）
-    └── skills/mechanism-note/SKILL.md   /engineering-discipline:mechanism-note
+    └── skills/
+        ├── mechanism-note/SKILL.md      /engineering-discipline:mechanism-note
+        └── close/SKILL.md               /engineering-discipline:close（结案检查）
 ```
 
 ## 安装
