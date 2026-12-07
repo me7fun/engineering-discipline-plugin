@@ -45,7 +45,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
   - 写结论前重读使用者最初的问题；问通则时主词是流程、规则、模板本身，个案只当例子。
   - 报告、记忆档、规则档只留正确内容，不写修改过程。
   - 要决定的事编 A1／选项 a、b、c，提案编 W1，同一任务只增不重用；每件写白话说明与 2～3 个选项。
-  - 累积 4 件以上待决策或使用者要求统整时，用 `/engineering-discipline:decision-report` 出 HTML 报告（版面顺序、可点的数字、浓缩区块、修前修后对比图、主动刷新），附 `build.py` 把截图内嵌成单档 HTML。
+  - 累积 4 件以上待决策或使用者要求统整时，用 `/engineering-discipline:decision-report` 出 HTML 报告（版面顺序、可点的数字、浓缩区块、可点的选项框（使用者在报告上点选、Claude 更新报告时读取）、修前修后对比图、主动刷新），附 `build.py` 把截图内嵌成单档 HTML。
 - **检查时机**：开场注入的文字＋skill，没有 hook。
 
 ### 回覆风格「精简白话」
