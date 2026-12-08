@@ -1,7 +1,7 @@
 {
   "name": "engineering-discipline",
   "displayName": "Engineering Discipline",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "不分專案的工作紀律：修改前先畫機制（機制筆記、範圍三問、驗證要實際跑、派工與收工閘門）；糾正變檢查；主對話規劃、實作派 agent；派 agent 明寫模型；結案檢查；回答與決策（決策報告）；回覆風格「精簡白話」；操控 Edge",
   "author": {
     "name": "Mickey"
