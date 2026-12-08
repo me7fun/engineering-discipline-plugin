@@ -5,22 +5,27 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>網頁翻譯腳本進度報告（範例）</title>
 <meta name="claude:search" content="一份專案進度與決策報告的版型範例：頁首下方三個分頁：「進度」放進行中、要留意的（還沒驗／沒修／副作用）與各階段狀態，「要你回覆」放要使用者動手、待決策、待同意的提案，「紀錄」放做完的工作與已處理的編號（更早的收合在同一段）。待決策與提案底下有可點的選項框，點選項就會記錄，有補充說明再按儲存。單欄卡片版面，手機可看。">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
-<style>
+<style data-dr="0.9.1">
+  /* data-dr＝這段樣式／腳本的版本。更新既有報告時，版本比範例舊就整段換成範例的（build.py --check 會比對）。
+     報告自己加的樣式或腳本放在另外的 <style data-dr-own>／<script data-dr-own>，升級時原樣保留、檢查不比版本。 */
   /* 版面（精簡版，權威規則在 SKILL.md）：
      頁首（摘要）→ 分頁鈕列（sticky）→ 3 個分頁、8 段：
        #progress 進度：1 現在在做什麼（#now）＋ 2 要留意的（#watch：還沒驗／沒修／副作用）＋ 3 各階段狀態（#roadmap）
        #reply 要你回覆：4 要你動手的（#todo）＋ 5 待決策（#decide）＋ 6 待同意的提案（#wiki）
        #log 紀錄：7 做完的工作（#work）＋ 8 已處理（#done）
-     計件的項目帶 data-n；分頁鈕上的數字＝該分頁所有段落 data-n 的總和（第 2、3 段不帶 data-n，所以「進度」＝進行中件數）。
+     件數照結構算（第 1、7、8 段每個 .rows > li，第 4～6 段每張 article.item），這些列都帶 data-n；分頁鈕上的數字＝該分頁各段件數的總和（第 2、3 段不計件、不帶 data-n，所以「進度」＝進行中件數）。
      第 3 段是階段狀態唯一來源，第 1 段用同一個 data-item／data-state。
      做完的從第 1 段搬到第 7 段（一行），決定過的從第 5、6 段搬到第 8 段；搬走就刪原處。
      第 7、8 段全部留在報告：這一輪的攤開，更早的收進同一段底下的 <details class="earlier"><summary>更早的 N 件</summary>。
-     長度上限（手機 360px）：第 1 段標題 17 字、內文 54 字（3 行）、狀態標籤 10 字；第 7 段每件 60 字（摺疊區也算）。
-     空段：<h2>目前沒有</h2>（「要你回覆」裡寫 <h2>待決策 · 目前沒有</h2>）一行，不放卡片，分頁鈕數字照算。 */
+     長度上限（手機 360px）：第 1 段標題 16 字、內文 54 字（3 行）、狀態標籤 10 字；第 7 段每件 60 字（摺疊區也算）。
+     第 7、8 段每一行帶 id（第 7 段 work-流水號，第 8 段小寫編號如 a57），連結 #a57 會切分頁、展開摺疊區再捲過去。
+     第 7 段流水號整段遞增、不重排，新的一輪接著最大號編；第 7、8 段的 h2 不寫件數；頁首摘要不寫件數（件數只在分頁鈕上）。
+     空段：<h2>目前沒有</h2>（「要你回覆」裡寫 <h2>待決策 · 目前沒有</h2>）一行，不放卡片，分頁鈕數字照算。
+     這一輪還沒有、只剩更早的：攤開區寫 <p class="empty">這一輪還沒有。</p>，底下照放摺疊區。 */
   :root {
     --ground: #F2F4F6; --surface: #FFFFFF; --surface-2: #E9EDF1;
     --ink: #1B2430; --ink-2: #4E5A68; --muted: #7B8896; --line: #D6DCE3;
@@ -100,7 +105,7 @@
   section { margin-top: 36px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 76px; }
   [role="tabpanel"] { scroll-margin-top: 76px; }
   [role="tabpanel"] > section:first-child { margin-top: 24px; }
-  article[id] { scroll-margin-top: 76px; }
+  article[id], .rows > li[id] { scroll-margin-top: 76px; }
   .sec-head { display: flex; flex-direction: column; gap: 4px; }
   .sec-head p { color: var(--ink-2); max-width: 64ch; font-size: 14px; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 16px; }
@@ -165,7 +170,7 @@
   .pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
   .pick-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink); cursor: pointer; min-height: 32px; }
   .pick-row input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
-  .pick-note { flex: 1 1 180px; min-width: 0; font: inherit; font-size: 14px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  .pick-note { flex: 1 1 180px; min-width: 0; font: inherit; font-size: 16px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; } /* 16px：iOS 點進去不會自動放大 */
   .pick-row button { font: inherit; font-size: 14px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
   .pick-row button:hover:not(:disabled) { border-color: var(--accent); }
   .pick-row :disabled { opacity: .55; cursor: default; }
@@ -173,24 +178,37 @@
   .pick-row :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .pick-st { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 
+  /* 附圖區塊（修前修後對比 .cmp、單張圖 .single）：圖寬跟著欄寬，不超出卡片；手機改成一欄。
+     寫法見 examples/round-review.tpl.html；圖片由 build.py <manifest.json> 內嵌。 */
+  figure { margin: 0; }
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cmp > figure, .single { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .item-body img, .card img { max-width: 100%; height: auto; }
+  .cmp img, .single img { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--line); background: #000; }
+  figcaption { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+  figcaption b { color: var(--ink); }
+  figcaption .bad { color: var(--first); font-weight: 700; } figcaption .ok { color: var(--wiki); font-weight: 700; }
+
   footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
-  /* 手機：build.py 的長度上限依這裡的數值推算（main 16px、card 16px、編號欄 38px＋間距 10px → 一行 248px） */
+  /* 手機：build.py 的長度上限依這裡的數值推算（main 16px、card 邊框 1px＋內距 16px、編號欄 38px＋間距 10px → 一行 246px） */
   @media (max-width: 560px) {
     h1 { font-size: 24px; }
     .rows > li { grid-template-columns: 38px 1fr; }
     .item-head { flex-direction: column; gap: 6px; } .who { margin-top: 0; }
+    .cmp { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<main>
+<!-- data-poll：on＝Claude 會約每 5 分鐘讀回答（狀態列承諾 5 分鐘）；off＝排程不能用，狀態列改請使用者回對話說一聲。換腳本時保留這個值。 -->
+<main data-poll="on">
 <header>
   <p class="eyebrow">網頁翻譯腳本 · 更新於 2026-12-08（範例，內容已去識別化）</p>
   <h1>網頁翻譯腳本進度報告</h1>
-  <p>腳本 0.10.0 已上線（任何網頁重新整理兩次生效）。圖片翻譯與直播語音翻譯都在做；有 2 件要你動手、2 件待決策、1 條提案等你同意。</p>
+  <p>腳本 0.10.0 已上線（任何網頁重新整理兩次生效）。圖片翻譯與直播語音翻譯都在做；等你回覆的事在「要你回覆」分頁。</p>
 </header>
 
-<!-- 分頁鈕：數字＝該分頁所有段落 data-n 的總和（「紀錄」不放數字）。選中狀態、隱藏與「要你回覆」的徽章由檔尾腳本處理。 -->
+<!-- 分頁鈕：數字＝該分頁各段的件數總和，照結構算（「紀錄」不放數字）。選中狀態、隱藏與「要你回覆」的徽章由檔尾腳本處理。 -->
 <nav class="tabs" role="tablist" aria-label="報告分頁">
   <button class="tab" type="button" role="tab" id="tab-progress" aria-controls="progress"><span>進度</span><b>2</b></button>
   <button class="tab" type="button" role="tab" id="tab-reply" aria-controls="reply"><span>要你回覆</span><b>5</b></button>
@@ -299,7 +317,7 @@
     <div class="item-body">
       <p><b>做什麼：</b>在 Claude Code 裡更新 engineering-discipline 外掛，然後重開對話。</p>
       <p><b>為什麼非你不可：</b>外掛裝在你的電腦、你的帳號下，我不能替你更新。不更新的話，報告上的選項框不會出現在之後的新報告裡。</p>
-      <p><b>做完回我：</b>點 a 就好；更新時有錯誤訊息，先把訊息貼在補充欄再點 b。</p>
+      <p><b>做完回我：</b>點 a 記下來；更新時有錯誤訊息，先把訊息貼在補充欄再點 b。點了我不會馬上知道，急的話直接在對話說。</p>
       <div class="pick" data-pick="T1" data-opts="a:做好了|b:卡住了"></div>
     </div>
   </article>
@@ -376,23 +394,23 @@
 <section id="work">
   <div class="sec-head">
     <p class="eyebrow">做完的工作</p>
-    <h2>最近 4 件；更早的收在下面</h2>
+    <h2>這一輪的攤開，更早的收在下面</h2>
     <p>一行一件。要看哪一件的細節（逐項結果、秒數）跟我說。</p>
   </div>
   <div class="card">
     <ul class="rows tight">
-      <li data-n><span class="k">1</span><span><b>本機 Whisper</b> → 裝好，26 秒日文語音 0.43 秒轉完。</span></li>
-      <li data-n><span class="k">2</span><span><b>直播播放器抓聲音</b> → 可行，播放器靜音時也抓得到。</span></li>
-      <li data-n><span class="k">3</span><span><b>直播語音伺服器端</b> → 完成、Codex 審過，在分支上。</span></li>
-      <li data-n><span class="k">4</span><span><b>你做完的</b> → 腳本管理器重裝腳本；刪掉 3 支測試腳本。</span></li>
+      <li data-n id="work-6"><span class="k">6</span><span><b>本機 Whisper</b> → 裝好，26 秒日文語音 0.43 秒轉完。</span></li>
+      <li data-n id="work-7"><span class="k">7</span><span><b>直播播放器抓聲音</b> → 可行，播放器靜音時也抓得到。</span></li>
+      <li data-n id="work-8"><span class="k">8</span><span><b>直播語音伺服器端</b> → 完成、Codex 審過，在分支上。</span></li>
+      <li data-n id="work-9"><span class="k">9</span><span><b>你做完的</b> → 腳本管理器重裝腳本；刪掉 3 支測試腳本。</span></li>
     </ul>
     <details class="earlier"><summary>更早的 5 件</summary>
       <ul class="rows tight">
-        <li data-n><span class="k">5</span><span><b>懸浮球小面板（0.9.4）</b> → 上線，點球只開面板；自動測試 1122 項全過。</span></li>
-        <li data-n><span class="k">6</span><span><b>反白邊翻邊顯示（0.9.5）</b> → 上線，約 2 秒開始出字。</span></li>
-        <li data-n><span class="k">7</span><span><b>輸入框翻譯只用 Alt+I（0.9.6）</b> → 上線，腳本小了約 4.7 KB。</span></li>
-        <li data-n><span class="k">8</span><span><b>「僅顯示譯文」不露原文（0.9.7～0.9.9）</b> → 上線，遊戲商店 158 段 0 段並列。</span></li>
-        <li data-n><span class="k">9</span><span><b>圖片翻譯第一步（0.10.0）</b> → 上線，譯文框位置大多準。</span></li>
+        <li data-n id="work-1"><span class="k">1</span><span><b>懸浮球小面板（0.9.4）</b> → 上線，點球只開面板；自動測試 1122 項全過。</span></li>
+        <li data-n id="work-2"><span class="k">2</span><span><b>反白邊翻邊顯示（0.9.5）</b> → 上線，約 2 秒開始出字。</span></li>
+        <li data-n id="work-3"><span class="k">3</span><span><b>輸入框翻譯只用 Alt+I（0.9.6）</b> → 上線，腳本小了約 4.7 KB。</span></li>
+        <li data-n id="work-4"><span class="k">4</span><span><b>「僅顯示譯文」不露原文（0.9.7～0.9.9）</b> → 上線，遊戲商店 158 段 0 段並列。</span></li>
+        <li data-n id="work-5"><span class="k">5</span><span><b>圖片翻譯第一步（0.10.0）</b> → 上線，譯文框位置大多準。</span></li>
       </ul>
     </details>
   </div>
@@ -401,26 +419,26 @@
 <section id="done">
   <div class="sec-head">
     <p class="eyebrow">已處理</p>
-    <h2>這一輪 5 件：A54～A56、W14、W15</h2>
+    <h2>這一輪的攤開，更早的收在下面</h2>
     <p>每件一行：問了什麼 → 結果。A 在前、W 在後，各自照編號排；更早的收在下面，同樣排法。</p>
   </div>
   <div class="card">
     <ul class="rows tight">
-      <li data-n><span class="k">A54</span><span><b>直播語音轉文字要裝本機 Whisper</b> → 同意安裝：顯示卡版（約 1.3 GB＋模型 1.6 GB），驗證通過。</span></li>
-      <li data-n><span class="k">A55</span><span><b>字很密的圖怎麼顯示</b> → 譯文縮到跟原文差不多大；單色底用同色底板，照片維持黑底。</span></li>
-      <li data-n><span class="k">A56</span><span><b>圖片翻譯改用 OpenCV 與 Pillow 產生新圖</b> → 同意安裝，已裝（約 45 MB）。</span></li>
-      <li data-n><span class="k">W14</span><span><b>要 Claude 讀圖片，不用開讀檔工具</b> → 已寫入知識庫。</span></li>
-      <li data-n><span class="k">W15</span><span><b>驗收要在你的瀏覽器實際操作、截圖看畫面</b> → 已寫進專案 CLAUDE.md。</span></li>
+      <li data-n id="a54"><span class="k">A54</span><span><b>直播語音轉文字要裝本機 Whisper</b> → 同意安裝：顯示卡版（約 1.3 GB＋模型 1.6 GB），驗證通過。</span></li>
+      <li data-n id="a55"><span class="k">A55</span><span><b>字很密的圖怎麼顯示</b> → 譯文縮到跟原文差不多大；單色底用同色底板，照片維持黑底。</span></li>
+      <li data-n id="a56"><span class="k">A56</span><span><b>圖片翻譯改用 OpenCV 與 Pillow 產生新圖</b> → 同意安裝，已裝（約 45 MB）。</span></li>
+      <li data-n id="w14"><span class="k">W14</span><span><b>要 Claude 讀圖片，不用開讀檔工具</b> → 已寫入知識庫。</span></li>
+      <li data-n id="w15"><span class="k">W15</span><span><b>驗收要在你的瀏覽器實際操作、截圖看畫面</b> → 已寫進專案 CLAUDE.md。</span></li>
     </ul>
     <details class="earlier"><summary>更早的 7 件</summary>
       <ul class="rows tight">
-        <li data-n><span class="k">A1</span><span><b>知識庫外掛的示範檔要不要刪</b> → 檔案已不存在，不用處理。</span></li>
-        <li data-n><span class="k">A3</span><span><b>設定頁照原版哪一版</b> → 新版（卡片版面）。</span></li>
-        <li data-n><span class="k">A16</span><span><b>新功能的順序</b> → 字幕 → 網頁文字翻譯 → 反白 → 輸入框 → 寫作輔助 → 圖片翻譯 → 直播語音。</span></li>
-        <li data-n><span class="k">A29</span><span><b>「程式照表換名字」要不要拿掉</b> → 拿掉，只靠翻譯規則要求模型照表。</span></li>
-        <li data-n><span class="k">A38</span><span><b>網頁要不要自動翻譯</b> → 點懸浮球或按快捷鍵才翻；設定頁加「總是自動翻譯」開關。</span></li>
-        <li data-n><span class="k">W1</span><span><b>Windows 上不要用 <code>taskkill /T</code> 結束程序</b> → 已寫入知識庫。</span></li>
-        <li data-n><span class="k">W7</span><span><b>新增一條：不要用程式去改模型翻好的文字</b> → 已寫入知識庫。</span></li>
+        <li data-n id="a1"><span class="k">A1</span><span><b>知識庫外掛的示範檔要不要刪</b> → 檔案已不存在，不用處理。</span></li>
+        <li data-n id="a3"><span class="k">A3</span><span><b>設定頁照原版哪一版</b> → 新版（卡片版面）。</span></li>
+        <li data-n id="a16"><span class="k">A16</span><span><b>新功能的順序</b> → 字幕 → 網頁文字翻譯 → 反白 → 輸入框 → 寫作輔助 → 圖片翻譯 → 直播語音。</span></li>
+        <li data-n id="a29"><span class="k">A29</span><span><b>「程式照表換名字」要不要拿掉</b> → 拿掉，只靠翻譯規則要求模型照表。</span></li>
+        <li data-n id="a38"><span class="k">A38</span><span><b>網頁要不要自動翻譯</b> → 點懸浮球或按快捷鍵才翻；設定頁加「總是自動翻譯」開關。</span></li>
+        <li data-n id="w1"><span class="k">W1</span><span><b>Windows 上不要用 <code>taskkill /T</code> 結束程序</b> → 已寫入知識庫。</span></li>
+        <li data-n id="w7"><span class="k">W7</span><span><b>新增一條：不要用程式去改模型翻好的文字</b> → 已寫入知識庫。</span></li>
       </ul>
     </details>
   </div>
@@ -431,7 +449,7 @@
   <p>這一頁會隨進度更新，連結不變。</p>
 </footer>
 </main>
-<script>
+<script data-dr="0.9.1">
   // 分頁：進度／要你回覆／紀錄。網址用 #progress／#reply／#log 記住目前分頁；
   // 段落或項目的連結（#decide、#a57）會切到它所在的分頁再捲過去。選中、隱藏、徽章都由這裡設定，HTML 不用寫。
   (function () {
@@ -471,11 +489,13 @@
         var y = panels[i].getBoundingClientRect().top + y0 - bar.offsetHeight;
         if (y0 > y && window.scrollTo) window.scrollTo(0, y);
       }
+      // 目標在收合的 <details>（例如「更早的 N 件」）裡 → 先展開
+      function reveal(el) { for (var p = el.parentNode; p && p !== document; p = p.parentNode) if (p.tagName === 'DETAILS') p.open = true; }
       function go(hash) {
         var el = target(hash), i = el ? panelOf(el) : -1;
         if (i < 0) i = (cur < 0 || !hash || hash === '#') ? 0 : cur;
         select(i);
-        if (el && el !== panels[i] && el.scrollIntoView) el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+        if (el && el !== panels[i]) { reveal(el); if (el.scrollIntoView) el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }); }
       }
       tabs.forEach(function (t, i) {
         t.addEventListener('click', function () {
@@ -511,6 +531,8 @@
     }
   })();
 
+</script>
+<script data-dr="0.9.1">
   // 選項框：要你動手／待決策／提案的每一件，點選項就會記錄；有補充說明再按儲存（任何選項都可加補充說明）。Claude 更新報告時會讀 answers 這個集合。
   // 用法：<div class="pick" data-pick="編號" data-opts="a:說明|b:說明"></div>
   (function () {
@@ -525,7 +547,13 @@
       if (isNaN(d.getTime())) return '';
       return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
     }
-    function saved(iso) { return '已記錄 ' + when(iso) + '。我下次更新報告時會看到。'; }
+    // 點選不會叫醒 Claude：Claude 在對話開著時約每 5 分鐘讀一次 answers（規則見 SKILL.md「定期讀回答」）
+    var main = document.querySelector('main');
+    var POLL_OFF = !!main && main.getAttribute('data-poll') === 'off';
+    function saved(iso) {
+      if (POLL_OFF) return '已記錄。回對話說一聲我才會讀到。';
+      return '已記錄 ' + when(iso) + '。對話開著時我約 5 分鐘內會看到；急的話回對話說一聲。';
+    }
     function mk(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
     function noteOf(d) { return d && typeof d.note === 'string' ? d.note : ''; }
     function choiceOf(d) { return d && typeof d.choice === 'string' ? d.choice : ''; }
@@ -533,12 +561,15 @@
       if (!a || !b) return !a && !b;
       return a.choice === b.choice && a.label === b.label && a.note === b.note && a.at === b.at;
     }
+    // 同一個編號出現在兩張卡（複製卡片忘了改 data-pick）→ 兩張都停用，不寫進同一筆
+    var seenIds = {};
+    els.forEach(function (el) { var id = el.getAttribute('data-pick'); seenIds[id] = (seenIds[id] || 0) + 1; });
     els.forEach(function (el) {
       var id = el.getAttribute('data-pick');
       var opts = (el.getAttribute('data-opts') || '').split('|').filter(Boolean).map(function (s) {
-        var i = s.indexOf(':');
-        return { key: s.slice(0, i), label: s.slice(i + 1) };
-      });
+        var i = s.search(/[:：]/);
+        return { key: s.slice(0, i).trim(), label: s.slice(i + 1).trim() };
+      }).filter(function (o) { return o.key && o.label; });
       opts.push({ key: 'other', label: '其他' });
       // stored：最後確認存進去的；intent：最後一次要求寫入的（寫入中與 stored 不同）
       var u = { id: id, opts: opts, radios: [], stored: null, intent: null, loaded: false, on: false, busy: false, inflight: null, queued: null };
@@ -551,13 +582,14 @@
         row.appendChild(lab); u.radios.push(r);
       });
       u.note = mk('input', 'pick-note'); u.note.type = 'text'; u.note.maxLength = 2000; u.note.disabled = true;
-      u.note.placeholder = '補充說明（任何選項都可加，可不填）'; u.note.setAttribute('aria-label', id + ' 補充說明');
+      u.note.placeholder = '補充說明（任何選項都可加）'; u.note.setAttribute('aria-label', id + ' 補充說明');
       u.save = mk('button'); u.save.type = 'button'; u.save.textContent = '儲存'; u.save.disabled = true; u.save.hidden = true;
       u.clear = mk('button'); u.clear.type = 'button'; u.clear.textContent = '×'; u.clear.disabled = true;
       u.clear.setAttribute('aria-label', '清除 ' + id + ' 的選擇');
       row.appendChild(u.note); row.appendChild(u.save); row.appendChild(u.clear);
       u.st = mk('p', 'pick-st'); u.st.textContent = LOADING;
       el.appendChild(row); el.appendChild(u.st);
+      if (seenIds[id] > 1) { u.st.textContent = '編號重複，請在對話回覆。'; return; }
       ui[id] = u;
     });
     var ids = Object.keys(ui);
@@ -568,8 +600,10 @@
     function noteDirty(u) { return u.note.value.trim() !== noteOf(u.intent); }
     // 點了「其他」但還沒存
     function otherPending(u) { return checked(u) === 'other' && choiceOf(u.intent) !== 'other'; }
-    // 要不要按儲存：補充說明欄有改，或點了「其他」且欄裡有字
-    function needSave(u) { return noteDirty(u) || (otherPending(u) && u.note.value.trim() !== ''); }
+    // 點了 a／b／c 但沒存成（寫入失敗後畫面保留使用者點的選項）
+    function radioPending(u) { var c = checked(u); return c !== '' && c !== 'other' && c !== choiceOf(u.intent); }
+    // 要不要按儲存：補充說明欄有改、點了 a／b／c 沒存成，或點了「其他」且欄裡有字
+    function needSave(u) { return noteDirty(u) || radioPending(u) || (otherPending(u) && u.note.value.trim() !== ''); }
     function updSave(u) { u.save.hidden = !(u.on && needSave(u)); }
     function setEnabled(u, on) {
       u.on = on;
@@ -593,11 +627,20 @@
     function fail(msg) { ids.forEach(function (id) { setEnabled(ui[id], false); ui[id].st.textContent = msg; }); }
     var NO_STORE = '這個畫面不能儲存選擇，請在對話裡回覆編號和選項。';
     if (!window.claude || typeof window.claude.use !== 'function') { fail(NO_STORE); return; }
+    // 讀到已存的選擇（第一次快照，含快取）之後才開放點選；10 秒還沒讀到 → 能寫就先開放並提示
+    var dbReady = false, enabled = false;
+    function enableAll() { if (enabled) return; enabled = true; ids.forEach(function (id) { setEnabled(ui[id], true); }); }
     var timer = setTimeout(function () {
-      ids.forEach(function (id) { if (ui[id].st.textContent === LOADING) ui[id].st.textContent = '還連不上儲存的地方，請稍等；也可以直接在對話回覆。'; });
+      if (dbReady) {
+        enableAll();
+        ids.forEach(function (id) { if (ui[id].st.textContent === LOADING) ui[id].st.textContent = '還沒讀到已存的選擇；可以先點，或直接在對話回覆。'; });
+      } else {
+        ids.forEach(function (id) { if (ui[id].st.textContent === LOADING) ui[id].st.textContent = '還連不上儲存的地方，請稍等；也可以直接在對話回覆。'; });
+      }
     }, 10000);
     window.claude.use('db').then(function (db) {
       if (!db) { clearTimeout(timer); fail(NO_STORE); return; }
+      dbReady = true;
       // 同一件一次只寫一筆；寫入中又有新的要求 → 只記最後一個，前一筆寫完再寫
       function request(u, op) {
         u.intent = op.data;
@@ -614,9 +657,19 @@
           p = op.data ? ref.set(op.data) : ref.delete();
         } catch (e) { p = Promise.reject(e); }
         Promise.resolve(p).then(function () { u.stored = op.data; done(u, op, true); },
-          function () { done(u, op, false); });
+          function (err) { done(u, op, false, err); });
       }
-      function done(u, op, ok) {
+      // 權限類的錯（只能檢視的人、規則不允許）再點也沒用；其他錯（網路等）再點一次就會重試
+      function denied(err) {
+        var s = err ? String(err.code || '') + ' ' + String(err.name || '') + ' ' + String(err.message || '') : '';
+        return /permission|denied|forbidden|unauthori[sz]ed|unauthenticated|invalid[_-]?argument/i.test(s);
+      }
+      // 額度用完（quota、resource_exhausted、rate limit）：再點也一樣，請改在對話回覆
+      function exhausted(err) {
+        var s = err ? String(err.code || '') + ' ' + String(err.name || '') + ' ' + String(err.message || '') : '';
+        return /quota|resource[_-]?exhausted|rate[_-]?limit|too[_-]?many[_-]?requests/i.test(s);
+      }
+      function done(u, op, ok, err) {
         if (u.queued) { var q = u.queued; u.queued = null; run(u, q); return; }
         u.busy = false; u.inflight = null; u.intent = u.stored;
         if (ok) {
@@ -627,28 +680,32 @@
           if (!noteDirty(u)) u.note.value = noteOf(u.stored);
           u.st.textContent = otherPending(u) ? OTHER_HINT : (u.stored ? saved(u.stored.at) : '還沒選。');
         } else {
-          // 點選項或 × 失敗 → 還原成已存的；按儲存失敗 → 保留畫面上的選擇與文字，再按一次就好
-          if (op.from !== 'save') setRadios(u, choiceOf(u.stored));
-          if (op.from === 'clear') u.note.value = noteOf(u.stored);
-          u.st.textContent = op.from === 'clear' ? '沒清成功，請再按一次。' : '沒存成功，請再點一次，或直接在對話回覆。';
+          // 點選項或按儲存失敗 → 保留畫面上使用者點的選項與文字（儲存鈕會出現，按了就存這個選項）；× 失敗 → 還原成已存的
+          if (op.from === 'clear') { setRadios(u, choiceOf(u.stored)); u.note.value = noteOf(u.stored); }
+          u.st.textContent = denied(err) ? '沒有寫入權限，請直接在對話回覆。'
+            : exhausted(err) ? '沒存成功，請直接在對話回覆。'
+            : op.from === 'clear' ? '沒清成功，請再按一次。' : '沒存成功，再點一次就會重試；也可以直接在對話回覆。';
         }
         updSave(u);
       }
       ids.forEach(function (id) {
         var u = ui[id];
-        setEnabled(u, true);
+        // 點回已存的選項（沒有要寫）→ 狀態列與儲存鈕回到已存的樣子
+        function rest() { if (!u.busy) u.st.textContent = u.stored ? saved(u.stored.at) : '還沒選。'; updSave(u); }
         u.radios.forEach(function (r) {
-          r.addEventListener('change', function () {
-            if (!r.checked) return;
+          // 用 click：點同一個已選的選項也會觸發，寫入失敗後可以再點一次重試
+          r.addEventListener('click', function () {
+            if (!r.checked || !u.on) return;
             if (r.value === 'other') {
               // 「其他」要有說明才存：不立即寫入，等按儲存
-              if (choiceOf(u.intent) === 'other' && noteOf(u.intent)) return;
+              if (choiceOf(u.intent) === 'other' && noteOf(u.intent)) { rest(); return; }
               if (u.queued && u.queued.from === 'radio') { u.queued = null; u.intent = u.inflight; }
               u.note.focus();
               u.st.textContent = OTHER_HINT;
               updSave(u);
               return;
             }
+            if (r.value === choiceOf(u.intent)) { rest(); return; } // 已經是這個選項（或正在存）
             // a／b／c：立即記錄，連同補充說明欄目前的字
             request(u, { from: 'radio', data: { choice: r.value, label: labelOf(u, r.value), note: u.note.value.trim(), at: '' } });
             updSave(u);
@@ -673,9 +730,13 @@
         });
       });
       db.collection('answers').onSnapshot(function (snap) {
-        if (!snap.metadata || !snap.metadata.fromCache) clearTimeout(timer);
+        var cached = !!(snap.metadata && snap.metadata.fromCache);
+        // 快取而且是空的：不代表沒有存過，等正式資料（或 10 秒逾時）再開放
+        if (cached && !snap.docs.length && !enabled) return;
+        if (!cached) clearTimeout(timer);
+        enableAll();
         var seen = {};
-        snap.docs.forEach(function (d) { seen[d.id] = true; show(d.id, d.data()); });
+        snap.docs.forEach(function (d) { seen[d.id] = true; if (ui[d.id]) show(d.id, d.data()); });
         ids.forEach(function (id) { if (!seen[id]) show(id, null); });
       }, function () {
         clearTimeout(timer); fail('讀不到已儲存的選擇，請直接在對話回覆。');

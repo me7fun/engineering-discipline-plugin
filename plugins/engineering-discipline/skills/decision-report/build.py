@@ -24,14 +24,20 @@
 #   - 分頁：<div role="tabpanel" id="progress|reply|log">，段落放法固定（TABS）：progress＝now＋watch＋roadmap、
 #     reply＝todo＋decide＋wiki、log＝work＋done。分頁鈕 <button role="tab" aria-controls="分頁id"><span>名稱</span><b>數字</b></button>，
 #     依序 progress／reply／log。
-#   - 計件的項目帶 data-n 屬性；分頁鈕上的數字＝該分頁所有段落 data-n 的總和（watch、roadmap 不帶 data-n，所以「進度」＝進行中件數）。
+#   - 件數照結構算（ROWS）：now／work／done 是 <ul class="rows"> 的每個 <li>（含摺疊區），todo／decide／wiki 是每張
+#     <article class="item">。這些列都要帶 data-n，少了就警告；watch、roadmap 不計件，帶了 data-n 也警告。
+#     分頁鈕上的數字＝該分頁各段件數的總和（所以「進度」＝進行中件數）。「進度」「要你回覆」一定要有數字，「紀錄」可省略。
 #   - 做完的工作（work）與已處理（done）全部留在報告：這一輪的攤開，更早的收進同一段底下的
-#     <details class="earlier"><summary>更早的 N 件</summary>…</details>；摺疊區的項目一樣帶 data-n，N＝摺疊區 data-n 件數。
-#     「進度」「要你回覆」一定要有數字，「紀錄」可省略。
-#   - 「要你回覆」三段的 <h2> 寫件數：「待決策 · 2 件」；空段「待決策 · 目前沒有」。
+#     <details class="earlier"><summary>更早的 N 件</summary>…</details>，N＝摺疊區件數。兩段的 <h2> 不寫件數。
+#     第 7、8 段每一行帶 id（work-流水號／小寫編號），全頁的 href="#x" 都要找得到 id="x"，id 不能重複。
+#     第 7 段流水號整段不重複、各區遞增、攤開區比摺疊區大；同一列（不含編號）不能同時在攤開區和摺疊區。
+#   - 「要你回覆」三段的 <h2> 寫件數：「待決策 · 2 件」；空段「待決策 · 目前沒有」。頁首摘要不寫件數。
+#   - 選項框：todo／decide／wiki 每張卡一個 [data-pick]，T／A／W＋數字、字首合段、全頁不重複、等於卡片第一個 .k；
+#     data-opts 2～3 項、依序 a／b／c、每項 ^[a-z]:[^|"\\]+$；todo 固定 a:做好了|b:卡住了，wiki 固定 a:同意|b:不同意。
 #   - 第 1 段每件：第一個 <b> 是標題，.st 是狀態標籤，其餘可見文字（不含 .k 編號、<details> 內）是「現在到哪、下一步」。
 #   - 階段狀態：data-item="key" data-state="doing|ok|hold"；同一 key 在各段要一致，項目裡的 .st 顏色 class 也要一致。
-#   - 編號：待決策／提案取 [data-pick] 的值；已處理取每件第一個 .k 的文字，攤開區與摺疊區各自照 A 再 W、遞增。
+#   - 編號：已處理取每件第一個 .k 的文字，攤開區與摺疊區各自照 A 再 W、遞增，整段不重複。
+#   - 版本：<style> 和每段 <script> 帶 data-dr，不能比 DR_CURRENT 舊（帶 data-dr-own 的是報告自己加的，跳過）；<main data-poll="on|off">（定期讀回答能不能用）。
 #   - 沒有這些標記的頁面（例如修前修後圖範本）對應的檢查直接略過。
 import base64, io, json, math, os, re, sys, unicodedata
 from html.parser import HTMLParser
@@ -39,16 +45,17 @@ from html.parser import HTMLParser
 # ---------- 長度上限：由手機寬度推算 ----------
 # 以 360px 寬的手機為準，數值對照 examples/progress-decisions.html 在 max-width:560px 時的 CSS：
 #   main 左右 padding 16px ×2          → 360 - 32 = 328
-#   .card 左右 padding 16px ×2         → 328 - 32 = 296
-#   .rows li 編號欄 38px ＋ 欄間距 10px  → 296 - 48 = 248px 可放字
-#   第 1 段內文 .now 字級 13.5px        → 248 / 13.5 = 18.4 → 一行 18 個中文字，×3 行 = 54
-#   第 1 段標題 <b> 字級 14.5px         → 248 / 14.5 = 17.1 → 標題一行 17 個中文字
+#   .card 左右邊框 1px ×2              → 328 - 2  = 326
+#   .card 左右 padding 16px ×2         → 326 - 32 = 294
+#   .rows li 編號欄 38px ＋ 欄間距 10px  → 294 - 48 = 246px 可放字（Edge 360px 實測 246）
+#   第 1 段內文 .now 字級 13.5px        → 246 / 13.5 = 18.2 → 一行 18 個中文字，×3 行 = 54
+#   第 1 段標題 <b> 字級 14.5px         → 246 / 14.5 = 16.9 → 標題一行 16 個中文字
 # 字數用「中文字寬」算：全形／中日韓字算 1，半形英數與空白算 0.5（Ascii 在 Noto Sans TC 約半個中文字寬）。
-PHONE_W, MAIN_PAD, CARD_PAD, KEY_COL, KEY_GAP = 360, 16, 16, 38, 10
+PHONE_W, MAIN_PAD, CARD_BORDER, CARD_PAD, KEY_COL, KEY_GAP = 360, 16, 1, 16, 38, 10
 NOW_BODY_PX, NOW_TITLE_PX, NOW_LINES = 13.5, 14.5, 3
-TEXT_W = PHONE_W - 2 * MAIN_PAD - 2 * CARD_PAD - KEY_COL - KEY_GAP
+TEXT_W = PHONE_W - 2 * MAIN_PAD - 2 * CARD_BORDER - 2 * CARD_PAD - KEY_COL - KEY_GAP   # 246
 NOW_BODY_MAX = math.floor(TEXT_W / NOW_BODY_PX) * NOW_LINES   # 54
-NOW_TITLE_MAX = math.floor(TEXT_W / NOW_TITLE_PX)             # 17
+NOW_TITLE_MAX = math.floor(TEXT_W / NOW_TITLE_PX)             # 16
 LABEL_MAX = 10      # 狀態標籤（第 1、3 段的 .st）
 LINE_MAX = 60       # 第 7 段（做完的工作）每件，攤開與摺疊都算（不含編號）
 
@@ -67,6 +74,14 @@ TABS = [
     ("log", "紀錄", ("work", "done")),
 ]
 REPLY_TITLES = {"todo": "要你動手的", "decide": "待決策", "wiki": "待同意的提案"}
+PICK_PREFIX = {"todo": "T", "decide": "A", "wiki": "W"}
+FIXED_OPTS = {"todo": "a:做好了|b:卡住了", "wiki": "a:同意|b:不同意"}
+# 件數：阿拉伯數字或中文數字（一～十、百、兩、幾）＋件／條
+COUNT_RE = re.compile(r"(?:\d+|(?<![這每哪同任])[一二三四五六七八九十百兩幾]+)\s*[件條]")  # 「這一件」「每一件」不算件數
+ID_RE = re.compile(r"(?<![A-Za-z0-9])[TAW]\d+")
+# 範例的 <style>／<script> 目前的版本（data-dr）。範例改了樣式或腳本就把兩邊一起加版本。
+DR_CURRENT = "0.9.1"
+POLL_VALUES = ("on", "off")
 STATES = ("doing", "ok", "hold")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 SKIP_TEXT = {"script", "style", "template"}
@@ -163,9 +178,27 @@ def check(path):
 
     sections = {n.attrs["id"]: n for n in root.find_all(lambda n: n.tag == "section" and n.attrs.get("id"))}
 
+    def is_row(n):
+        return n.tag == "li" and n.parent is not None and n.parent.tag == "ul" and "rows" in n.parent.cls()
+
+    # 件數照結構算，不靠 data-n：少寫 data-n 的列也算進來，另外警告
     def items(sid):
         sec = sections.get(sid)
-        return sec.find_all(has_attr("data-n")) if sec else []
+        if not sec:
+            return []
+        if sid in PICK_PREFIX:
+            return sec.find_all(lambda n: n.tag == "article" and "item" in n.cls())
+        if sid in ("now", "work", "done"):
+            return sec.find_all(is_row)
+        return []
+
+    def folded(node):
+        p = node.parent
+        while p is not None:
+            if p.tag == "details" and "earlier" in p.cls():
+                return True
+            p = p.parent
+        return False
 
     def label_of(node, i):
         k = node.find(lambda n: "k" in n.cls())
@@ -221,7 +254,8 @@ def check(path):
                     continue
                 shown = b.text()
                 if not shown.isdigit() or int(shown) != real:
-                    warn("分頁", f"分頁鈕「{label}」", f"鈕上寫 {shown or '（空）'}，實際 {real} 件（{parts}，data-n）")
+                    diff = f"差 {real - int(shown):+d}；" if shown.isdigit() else ""
+                    warn("分頁", f"分頁鈕「{label}」", f"鈕上寫 {shown or '（空）'}，實際 {real} 件（{diff}{parts}）；件數照結構算，也確認每件都有 data-n")
         for sid, title in REPLY_TITLES.items():
             if sid not in sections:
                 continue
@@ -232,7 +266,52 @@ def check(path):
             ok = (m and int(m.group(1)) == real) or (real == 0 and "目前沒有" in t)
             if not ok:
                 hint = f"「{title} · {real} 件」" if real else f"「{title} · 目前沒有」"
-                warn(sid, "段落標題", f"標題「{t or '（空）'}」要寫件數，例如{hint}（data-n 實際 {real} 件）")
+                warn(sid, "段落標題", f"標題「{t or '（空）'}」要寫件數，例如{hint}（實際 {real} 件）")
+        # 第 7、8 段的標題、頁首摘要不寫件數（件數只在分頁鈕和「要你回覆」三段標題，由檢查比對）
+        for sid in ("work", "done"):
+            h2 = sections[sid].find(lambda n: n.tag == "h2") if sid in sections else None
+            if h2 and (COUNT_RE.search(h2.text()) or ID_RE.search(h2.text())):
+                warn(sid, "段落標題", f"標題「{h2.text()}」不要寫件數或編號（含中文數字、A54～A56 這類範圍），改用固定標題（例如「這一輪的攤開，更早的收在下面」）")
+        # 樣式與腳本的版本：舊報告用小幅修改更新時，腳本還是舊的
+        def ver(v):
+            return tuple(int(x) for x in v.split(".")) if re.fullmatch(r"\d+(\.\d+)*", v or "") else None
+        # 報告自己加的 <style data-dr-own>／<script data-dr-own> 不比版本，升級時原樣保留
+        blocks = root.find_all(lambda n: n.tag in ("style", "script") and "src" not in n.attrs and "data-dr-own" not in n.attrs)
+        for n in blocks:
+            v = n.attrs.get("data-dr")
+            if ver(v) is None or ver(v) < ver(DR_CURRENT):
+                warn("版本", f"<{n.tag}>", f"腳本或樣式是舊版（data-dr={v or '沒有'}，目前 {DR_CURRENT}），整段換成範例目前的版本；報告自己的設定（例如 <main data-poll>）保留，報告自己加的樣式或腳本改放進 data-dr-own 段落")
+        main = root.find(lambda n: n.tag == "main")
+        poll = main.attrs.get("data-poll") if main else None
+        if poll not in POLL_VALUES:
+            warn("版本", "<main>", f"data-poll 要是 on 或 off，實際「{poll or '沒有'}」（on＝會定期讀回答，off＝排程不能用）")
+        header = root.find(lambda n: n.tag == "header")
+        if header:
+            for m in COUNT_RE.finditer(header.text()):
+                ht = header.text()
+                warn("頁首", "摘要", f"不要寫件數（…{ht[max(0, m.start() - 8): m.end() + 8]}…），件數看分頁鈕")
+
+    # 計件的列都要帶 data-n；第 2、3 段不計件
+    for sid in ("now", "todo", "decide", "wiki", "work", "done"):
+        for i, it in enumerate(items(sid), 1):
+            if "data-n" not in it.attrs:
+                warn(sid, label_of(it, i), "這一列沒有 data-n（每件都要帶，件數才對得上）")
+    for sid in ("watch", "roadmap"):
+        if sid in sections and sections[sid].find(has_attr("data-n")):
+            warn(sid, "段落", f"{SECTION_NAMES[sid]}不計件，項目不要帶 data-n（「進度」的數字只算進行中）")
+
+    # 連結與 id：每個 href="#x" 都要有 id="x"；id 不能重複（搬段後舊卡片沒刪，連結會跑到舊的那張）
+    ids = {}
+    for n in root.walk():
+        if "id" in n.attrs:
+            ids[n.attrs["id"]] = ids.get(n.attrs["id"], 0) + 1
+    for k, c in ids.items():
+        if c > 1:
+            warn("全文", f"id=\"{k}\"", f"重複 {c} 次")
+    for a in root.find_all(lambda n: (n.attrs.get("href") or "").startswith("#") and len(n.attrs["href"]) > 1):
+        tid = a.attrs["href"][1:]
+        if tid not in ids:
+            warn("連結", f"「{a.text() or a.attrs['href']}」", f"連到 #{tid}，但頁面上沒有 id=\"{tid}\"（搬到第 7、8 段的列要帶小寫編號的 id，或改連結）")
 
     # 2. 第 1 段：標題、狀態標籤、可見文字
     for i, it in enumerate(items("now"), 1):
@@ -264,7 +343,30 @@ def check(path):
                 if width(t) > LABEL_MAX:
                     warn(sid, label_of(it, i), f"狀態標籤「{short(t)}」過長 — 實際 {fmt(width(t))} 字，上限 {LABEL_MAX} 字")
 
-    # 3. 第 7 段每件一行（攤開與摺疊區都檢查）
+    # 3. 第 7 段：流水號、同一列不能在攤開區和摺疊區各一份
+    seen_no, seen_txt, regions = {}, {}, {False: [], True: []}
+    for i, it in enumerate(items("work"), 1):
+        k = it.find(lambda n: "k" in n.cls())
+        no = k.text() if k else ""
+        txt = it.text(lambda n: "k" in n.cls())
+        if not no.isdigit():
+            warn("work", label_of(it, i), f"流水號要是數字（第一個 .k），實際「{no}」")
+        else:
+            if no in seen_no:
+                warn("work", label_of(it, i), f"流水號 {no} 重複")
+            seen_no[no] = True
+            regions[folded(it)].append(int(no))
+        if txt in seen_txt:
+            where = "攤開區和摺疊區都有" if seen_txt[txt] != folded(it) else "同一區出現兩次"
+            warn("work", label_of(it, i), f"同一列{where}（開新一輪時移進摺疊區，原處要刪）")
+        seen_txt[txt] = folded(it)
+    for fold, nums in regions.items():
+        if nums != sorted(nums):
+            warn("work", "流水號", f"{'摺疊區' if fold else '攤開區'}要照號碼遞增，實際 {nums}")
+    if regions[False] and regions[True] and min(regions[False]) < max(regions[True]):
+        warn("work", "流水號", "攤開區（這一輪）的流水號要比摺疊區大：新一輪接著最大號往下編，舊的不重排")
+
+    # 3b. 第 7 段每件一行（攤開與摺疊區都檢查）
     for i, it in enumerate(items("work"), 1):
         t = it.text(lambda n: "k" in n.cls())
         if width(t) > LINE_MAX:
@@ -291,31 +393,48 @@ def check(path):
             desc = "、".join(f"{SECTION_NAMES.get(sid, sid)}={s}" for sid, s in places)
             warn("跨段", f"data-item=\"{key}\"", f"狀態不一致：{desc}（以第 3 段為準）")
 
-    # 5. A／W 編號
+    # 5. 選項框：data-pick 與 data-opts（第 4～6 段每張卡）
     num_re = re.compile(r"^([AW])(\d+)$")
-    pending = {}
-    for sid, prefix in (("decide", "A"), ("wiki", "W")):
-        got = []
+    pick_re = re.compile(r"^([TAW])(\d+)$")
+    opt_re = re.compile(r'^[a-z]:[^|"\\]+$')
+    pending, all_picks = {}, {}
+    for sid, prefix in PICK_PREFIX.items():
         for i, it in enumerate(items(sid), 1):
+            name = label_of(it, i)
             pk = it.find(has_attr("data-pick"))
-            k = it.find(lambda n: "k" in n.cls())
-            no = (pk.attrs["data-pick"] if pk else (k.text() if k else "")).strip()
-            if not num_re.match(no):
-                warn(sid, label_of(it, i), f"讀不到編號（要像 {prefix}12），實際「{no}」")
+            if not pk:
+                warn(sid, name, "沒有選項框（<div class=\"pick\" data-pick=… data-opts=…>）")
                 continue
-            if not no.startswith(prefix):
-                warn(sid, label_of(it, i), f"{no} 放錯段（這段只放 {prefix} 開頭）")
-            if no in got:
-                warn(sid, label_of(it, i), f"{no} 在同一段重複")
-            got.append(no)
-            pending[no] = sid
-    def folded(node):
-        p = node.parent
-        while p is not None:
-            if p.tag == "details" and "earlier" in p.cls():
-                return True
-            p = p.parent
-        return False
+            no = pk.attrs["data-pick"].strip()
+            k = it.find(lambda n: "k" in n.cls())
+            ktxt = k.text() if k else ""
+            if not pick_re.match(no):
+                warn(sid, name, f"data-pick「{no}」格式不對（要像 {prefix}12）")
+            else:
+                if no[0] != prefix:
+                    warn(sid, name, f"data-pick {no} 放錯段（這段只放 {prefix} 開頭）")
+                if no in all_picks:
+                    warn(sid, name, f"data-pick {no} 重複（{SECTION_NAMES[all_picks[no]]}已經有）；複製卡片後要改 data-pick")
+                else:
+                    all_picks[no] = sid
+                if prefix in "AW":
+                    pending[no] = sid
+            if ktxt != no:
+                warn(sid, name, f"data-pick 是「{no}」，卡片編號（第一個 .k）是「{ktxt or '（空）'}」，兩個要一樣")
+            opts = pk.attrs.get("data-opts")
+            if not opts:
+                warn(sid, name, "沒有 data-opts（例如 data-opts=\"a:說明|b:說明\"）")
+                continue
+            parts = opts.split("|")
+            bad = [p for p in parts if not opt_re.match(p)]
+            if bad:
+                warn(sid, name, f"data-opts 的「{bad[0]}」寫法不對：每項寫成 a:說明，用半形冒號，說明裡不放 | \" \\")
+            elif not 2 <= len(parts) <= 3:
+                warn(sid, name, f"data-opts 要 2～3 項，實際 {len(parts)} 項")
+            elif [p[0] for p in parts] != list("abc"[:len(parts)]):
+                warn(sid, name, f"data-opts 的選項要依序 a、b、c，實際 {'、'.join(p[0] for p in parts)}")
+            if sid in FIXED_OPTS and opts != FIXED_OPTS[sid]:
+                warn(sid, name, f"這一段的 data-opts 固定寫 {FIXED_OPTS[sid]}，實際「{opts}」")
 
     done = []
     for i, it in enumerate(items("done"), 1):
@@ -352,14 +471,20 @@ def check(path):
         for d in sec.find_all(lambda n: n.tag == "details" and "earlier" in n.cls()):
             sm = d.find(lambda n: n.tag == "summary")
             t = sm.text() if sm else ""
-            real = len(d.find_all(has_attr("data-n")))
+            real = len(d.find_all(is_row))
             m = re.search(r"更早的\s*(\d+)\s*件", t)
             if not m:
                 warn(sid, "摺疊區", f"摘要「{t or '（空）'}」要寫「更早的 {real} 件」")
             elif int(m.group(1)) != real:
-                warn(sid, "摺疊區", f"摘要寫 {m.group(1)} 件，裡面實際 {real} 件（data-n）")
-    if "watch" in sections and sections["watch"].find(has_attr("data-n")):
-        warn("watch", "段落", "要留意的不計件，項目不要帶 data-n（「進度」的數字只算進行中）")
+                warn(sid, "摺疊區", f"摘要寫 {m.group(1)} 件，裡面實際 {real} 件")
+    # 要留意的「沒修 · N 條」：N＝摺疊清單的項目數
+    if "watch" in sections:
+        for d in sections["watch"].find_all(lambda n: n.tag == "details"):
+            sm = d.find(lambda n: n.tag == "summary")
+            m = re.search(r"(\d+)\s*條", sm.text() if sm else "")
+            real = len(d.find_all(lambda n: n.tag == "li"))
+            if m and int(m.group(1)) != real:
+                warn("watch", "摺疊清單", f"摘要寫 {m.group(1)} 條，裡面實際 {real} 條")
 
     # 6. 修改過程字眼
     body = root.text()
@@ -367,12 +492,6 @@ def check(path):
         for m in re.finditer(re.escape(w), body):
             ctx = body[max(0, m.start() - 10): m.end() + 10]
             warn("全文", f"「{w}」", f"出現修改過程字眼：…{ctx}…（只寫現況）")
-
-    # 7. 待決策／提案（以及要你動手的）每件要有選項框
-    for sid in ("todo", "decide", "wiki"):
-        for i, it in enumerate(items(sid), 1):
-            if not it.find(has_attr("data-pick")):
-                warn(sid, label_of(it, i), "沒有選項框（<div class=\"pick\" data-pick=… data-opts=…>）")
 
     return warns
 
