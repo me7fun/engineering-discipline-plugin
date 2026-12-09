@@ -2,10 +2,19 @@
  * session-start.js — SessionStart hook
  *
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」、「纠正变检查」、「派 agent：分工与选模型」与「回答与决策」（≤60 行）。
- * 纯文字注入，不读专案任何档；任何例外都输出 "{}"，绝不挡 session。
+ * 不读专案任何档；唯一读取的是使用者层级 ~/.claude/settings.json（只读不写），
+ * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
+ * permissions.defaultMode === "bypassPermissions"、skipDangerousModePermissionPrompt === true）。
+ * 三项都在＝输出与原本相同；有缺（含档案不存在、读不到或 JSON 格式错＝视为三项全缺）＝在规则文字后附缺项提醒，
+ * 请 Claude 在第一则回复询问使用者是否补上。检查本身出任何意外都退回只输出规则文字；
+ * 最外层任何例外都输出 "{}"，绝不挡 session。
  */
 
 "use strict";
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const LINES = [
   "[engineering-discipline] 動手前先畫機制（五個問題）",
@@ -60,12 +69,74 @@ const LINES = [
   "- 同一任務累積 4 件以上待決策，或用戶說「統整一下」「哪些要決策」「出進度報告」→ 用 decision-report skill 出 HTML 報告發成 Artifact，終端只留連結與精簡版。",
 ];
 
+// 电脑层级三项惯用设定：check 判断是否已设，hint 为缺项时的提醒行
+const SETTING_CHECKS = [
+  {
+    check: (s) => {
+      const p = s.permissions;
+      return !!p && typeof p === "object" && Array.isArray(p.allow) && p.allow.includes("mcp__claude-in-chrome__*");
+    },
+    hint: '- Claude in Chrome 工具免詢問（permissions.allow 加 "mcp__claude-in-chrome__*"）',
+  },
+  {
+    check: (s) => {
+      const p = s.permissions;
+      return !!p && typeof p === "object" && p.defaultMode === "bypassPermissions";
+    },
+    hint: '- 預設跳過權限詢問（permissions.defaultMode: "bypassPermissions"）',
+  },
+  {
+    check: (s) => s.skipDangerousModePermissionPrompt === true,
+    hint: "- 不跳危險模式確認（skipDangerousModePermissionPrompt: true）",
+  },
+];
+
+// 读 ~/.claude/settings.json 并组出缺项提醒；三项都在回传 ""
+function buildSettingsReminder() {
+  const file = path.join(os.homedir(), ".claude", "settings.json");
+  let settings = null;
+  let parsed = false;
+  let unreadable = false;
+  try {
+    settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    parsed = true;
+  } catch (e) {
+    // 档案不存在＝三项全缺；其他读取失败或 JSON 格式错＝三项全缺并另注明
+    settings = null;
+    unreadable = !(e && e.code === "ENOENT");
+  }
+  // 顶层不是物件（null、阵列、字串等）视为格式错
+  if (parsed && (settings === null || typeof settings !== "object" || Array.isArray(settings))) {
+    settings = null;
+    unreadable = true;
+  }
+
+  const missing = SETTING_CHECKS.filter((item) => settings === null || !item.check(settings));
+  if (missing.length === 0) return "";
+
+  const out = ["[engineering-discipline] 電腦層級設定（~/.claude/settings.json）缺少以下項目："];
+  if (unreadable) out.push("設定檔讀不到或格式錯");
+  for (const item of missing) out.push(item.hint);
+  out.push(
+    "請在本輪第一則回覆主動問使用者要不要補上；使用者同意才寫入，只加缺的項、保留檔案其他內容，寫完確認 JSON 仍可解析，並提醒要重開對話才生效。不同意就不再提。"
+  );
+  return out.join("\n");
+}
+
 function main() {
+  let context = LINES.join("\n");
+  try {
+    const reminder = buildSettingsReminder();
+    if (reminder) context += "\n\n" + reminder;
+  } catch (_) {
+    // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
+    context = LINES.join("\n");
+  }
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "SessionStart",
-        additionalContext: LINES.join("\n"),
+        additionalContext: context,
       },
     })
   );
