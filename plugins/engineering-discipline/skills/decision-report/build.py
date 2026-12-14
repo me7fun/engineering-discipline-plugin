@@ -37,7 +37,7 @@
 #   - 第 1 段每件：第一個 <b> 是標題，.st 是狀態標籤，其餘可見文字（不含 .k 編號、<details> 內）是「現在到哪、下一步」。
 #   - 階段狀態：data-item="key" data-state="doing|ok|hold"；同一 key 在各段要一致，項目裡的 .st 顏色 class 也要一致。
 #   - 編號：已處理取每件第一個 .k 的文字，攤開區與摺疊區各自照 A 再 W、遞增，整段不重複。
-#   - 版本：<style> 和每段 <script> 帶 data-dr，不能比 DR_CURRENT 舊（帶 data-dr-own 的是報告自己加的，跳過）；<main data-poll="on|off">（定期讀回答能不能用）。
+#   - 版本：<style> 和每段 <script> 帶 data-dr，不能比 DR_CURRENT 舊（帶 data-dr-own 的是報告自己加的，跳過）；<main data-poll="on|off">（off＝預設，不定期讀；on＝使用者要求、排程已建）。
 #   - 沒有這些標記的頁面（例如修前修後圖範本）對應的檢查直接略過。
 import base64, io, json, math, os, re, sys, unicodedata
 from html.parser import HTMLParser
@@ -80,7 +80,7 @@ FIXED_OPTS = {"todo": "a:做好了|b:卡住了", "wiki": "a:同意|b:不同意"}
 COUNT_RE = re.compile(r"(?:\d+|(?<![這每哪同任])[一二三四五六七八九十百兩幾]+)\s*[件條]")  # 「這一件」「每一件」不算件數
 ID_RE = re.compile(r"(?<![A-Za-z0-9])[TAW]\d+")
 # 範例的 <style>／<script> 目前的版本（data-dr）。範例改了樣式或腳本就把兩邊一起加版本。
-DR_CURRENT = "0.9.1"
+DR_CURRENT = "0.9.2"
 POLL_VALUES = ("on", "off")
 STATES = ("doing", "ok", "hold")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
@@ -284,7 +284,7 @@ def check(path):
         main = root.find(lambda n: n.tag == "main")
         poll = main.attrs.get("data-poll") if main else None
         if poll not in POLL_VALUES:
-            warn("版本", "<main>", f"data-poll 要是 on 或 off，實際「{poll or '沒有'}」（on＝會定期讀回答，off＝排程不能用）")
+            warn("版本", "<main>", f"data-poll 要是 on 或 off，實際「{poll or '沒有'}」（off＝預設，不定期讀；on＝使用者要求、排程已建）")
         header = root.find(lambda n: n.tag == "header")
         if header:
             for m in COUNT_RE.finditer(header.text()):

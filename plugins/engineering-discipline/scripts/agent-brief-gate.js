@@ -34,7 +34,7 @@ const MISSING_MSG =
 const MODEL_MSG =
   `${lib.TAG} 這次派工沒寫明模型（model），會沿用主對話的模型。` +
   "之後每一隻 agent 請明寫模型與思考量：清單／盤點／跑腳本用 Sonnet，" +
-  "照規格實作、判讀、找原因用 Opus，驗收前的獨立複核用最強的模型。" +
+  "照規格實作、判讀、找原因用 Opus（單檔 20 行內、做法已定的小改用 Sonnet），驗收前的獨立複核用最強的模型。" +
   "（代理定義檔自己寫了 model 的類型不會收到這則提醒。）";
 
 async function main() {

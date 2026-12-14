@@ -7,8 +7,9 @@
  * 输出两块：
  *   1. 这个专案的对话纪录里，本 plugin 各种提醒各响了几次（按日期）。
  *      只数得到显示给使用者的提醒（派工、收工）；动手前闸门只送给模型，纪录里另外数。
- *   2. 专案 .claude/state/ 底下总帐的「关系」字样各出现几次：
- *      新機制／舊問題重開／自己改出來的。「自己改出來的」就是「修 A 坏 B」的次数。
+ *   2. 总帐「关系」字样各出现几次：新機制／舊問題重開／自己改出來的。「自己改出來的」就是「修 A 坏 B」的次数。
+ *      来源有两个：进行中任务＝专案 .claude/state/ 底下的 .md；已结束任务＝.claude/ledger-stats.md
+ *      （结案检查删进度档前记的一行统计「- YYYY-MM-DD <任务>：新機制×N 舊問題重開×N 自己改出來的×N」）。
  */
 
 "use strict";
@@ -106,6 +107,22 @@ function countLedger(dir) {
     }
   };
   walk(dir);
+  // 已结束任务：结案检查删进度档前记在 .claude/ledger-stats.md 的统计行
+  const statsFile = path.join(path.dirname(dir), "ledger-stats.md");
+  try {
+    for (const line of fs.readFileSync(statsFile, "utf8").split(/\r?\n/)) {
+      const date = /^\s*-\s*(\d{4}-\d{2}-\d{2})/.exec(line);
+      if (since && date && date[1] < since) continue;
+      const row = words.map((w) => {
+        const m = new RegExp(w + "\\s*[×xX＊*]\\s*(\\d+)").exec(line);
+        return m ? Number(m[1]) : 0;
+      });
+      if (row.some(Boolean)) {
+        files.push([`ledger-stats.md ${line.replace(/^\s*-\s*/, "").split(/[：:]/)[0]}`, row]);
+        row.forEach((n, i) => (total[words[i]] += n));
+      }
+    }
+  } catch (_) {}
   return { total, files };
 }
 
@@ -120,6 +137,6 @@ for (const day of Object.keys(byDay).sort()) {
 console.log(`  合計  ${Object.entries(sum).map(([k, v]) => `${k} ${v}`).join("、") || "無"}`);
 
 const ledger = countLedger(path.join(project, ".claude", "state"));
-console.log("\n二、總帳「關係」字樣（.claude/state/ 底下的 .md）");
+console.log("\n二、總帳「關係」字樣（進行中：.claude/state/ 底下的 .md；已結束：.claude/ledger-stats.md）");
 console.log(`  ${Object.entries(ledger.total).map(([k, v]) => `${k} ${v}`).join("、")}`);
 for (const [f, row] of ledger.files) console.log(`  ${f}  ${row.join(" / ")}`);
