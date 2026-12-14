@@ -2,7 +2,7 @@
  * session-start.js — SessionStart hook
  *
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」（含进度档格式）、「纠正变检查」、「派 agent：分工、小改分级与选模型」与「回答与决策」（≤60 行）。
- * 不读专案任何档；唯一读取的是使用者层级 ~/.claude/settings.json（只读不写），
+ * 专案档只看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；另外读使用者层级 ~/.claude/settings.json（只读不写），
  * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
  * permissions.defaultMode === "bypassPermissions"、skipDangerousModePermissionPrompt === true）。
  * 三项都在＝输出与原本相同；有缺（含档案不存在、读不到或 JSON 格式错＝视为三项全缺）＝在规则文字后附缺项提醒，
@@ -126,11 +126,30 @@ function buildSettingsReminder() {
   return out.join("\n");
 }
 
+// 不在场模式进行中（.claude/state/away.md 存在）：对话被压缩后也要接回不在场规则，且不能停下来问使用者
+function awayActive() {
+  const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  return fs.existsSync(path.join(root, ".claude", "state", "away.md"));
+}
+
+const AWAY_NOTICE =
+  "[engineering-discipline] 不在場模式進行中（.claude/state/away.md 存在）：先讀 away.md、載入 /engineering-discipline:away，照它的規則繼續；" +
+  "使用者還沒回來，不要停下來問，也不要用純文字結束這一輪。使用者若在本輪說回來了，照該 skill 第 6 節回報。";
+
 function main() {
   let context = LINES.join("\n");
+  let away = false;
   try {
-    const reminder = buildSettingsReminder();
+    away = awayActive();
+  } catch (_) {}
+  try {
+    let reminder = buildSettingsReminder();
+    if (reminder && away) {
+      // 不在场时不问，改记进「等使用者动手的」
+      reminder = reminder.replace(/請在本輪第一則回覆主動問使用者[^\n]*$/, "不在場模式中：不要問，記進 away.md「等使用者動手的」。");
+    }
     if (reminder) context += "\n\n" + reminder;
+    if (away) context += "\n\n" + AWAY_NOTICE;
   } catch (_) {
     // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
     context = LINES.join("\n");

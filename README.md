@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收五组规则，另附一个回覆风格与一个操控 Edge 的工具：
+目前收六组规则，另附一个回覆风格与一个操控 Edge 的工具：
 
 ### 一、修改前先画机制
 
@@ -39,6 +39,12 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **为什么**：对话结束时常留下暂存脚本、截图、debug log、没拍板的决策和完结了还没删的进度档；逐项问使用者又很烦。
 - **规则**：使用者要结案时，先自己跑完五步再一次回报——清本对话产生的一次性残留（不确定来源、可重用、看起来重要的才先问）；盘整个对话还没拍板的 A 决策、没回覆的 W 提案、结案清单没验过的项目、做一半的事；**删进度档前先整理**：试验／路线结论、会再踩的坑走 `/wiki:review` 提案进知识库，使用者交代的长期规则提案进 CLAUDE.md，任务真的结束时总帐先在 `.claude/ledger-stats.md` 记一行「关系」统计（`review-stats.js` 用）再删，其余过程直接删；进度档完结就删、还有待办就搬到 `.claude/state/todo.md`（观察不搬）、要换对话接着做就整份重写成 5 KB 内的现况交接；最后给结论「可以关闭对话」或「还不能关＋原因」，要使用者决定的合成一个问题。
 - **检查时机**：手动。使用者输入 `/engineering-discipline:close`，或说「可以结案吗」「收工」「能关对话吗」时载入 skill；没有 hook。
+
+### 四之一、不在场模式
+
+- **为什么**：开场规则预设使用者在场——要决定的事停下来问、卡住就交还。使用者离开几个小时时，这会让整段时间卡在等人。
+- **规则**：使用者说要离开（开工时讲或做到一半才讲都行），主对话用一则讯息列出任务清单与各自上限、写下 `.claude/state/away.md`（离开期间的锚点），然后不再停下来等：要决定的照建议选项先做并记成待决策；卡住、超时、原本要交还的，写交接、标未完成、换下一件；push、Release、删除、改 CLAUDE.md 这类收不回来的做到前一步就停；wiki 提案只列不写；报告不轮询。全部做完或到了预计回来的时间就出一份决策报告并停下。使用者回来时一次回报所有结果，合成一个问题。
+- **检查时机**：手动。使用者说「我要离开 N 小时」「接下来不在」「要出门／去睡了，你继续做」，或输入 `/engineering-discipline:away` 时载入 skill；没有 hook。
 
 ### 五、回答与决策
 
@@ -80,6 +86,7 @@ engineering-discipline-plugin/
     └── skills/
         ├── mechanism-note/SKILL.md      /engineering-discipline:mechanism-note
         ├── close/SKILL.md               /engineering-discipline:close（结案检查）
+        ├── away/SKILL.md                /engineering-discipline:away（不在场模式）
         ├── edge-browser/                /engineering-discipline:edge-browser（操控 Edge）
         │   ├── SKILL.md
         │   └── edge-cdp.js              纯 node 的 DevTools Protocol 工具
@@ -230,6 +237,7 @@ node plugins/engineering-discipline/scripts/review-stats.js <专案目录> --sin
 - 总帐写在该任务的进度档（专案有 `.claude/state/` 就放那里）。
 - 专案有知识库时，查原始意图先查知识库；查到而知识库没记载的，收工时列为知识候选。
 - 专案要求先写计画档时，机制笔记五行写进计画档当一节，不另写一份。
+- 不在场模式的锚点档是 `.claude/state/away.md`：存在时开场会提醒照不在场规则继续（对话被压缩后也接得回来）；使用者回来、处理完就删。
 - 专案的功能地图放 `docs/catalog/`（不放知识库：读程式找得到的结构不进知识库）。
 
 ## 已知限制
