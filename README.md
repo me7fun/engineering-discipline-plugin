@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收六组规则，另附一个回覆风格与一个操控 Edge 的工具：
+目前收七组规则，另附一个回覆风格与一个操控 Edge 的工具：
 
 ### 一、修改前先画机制
 
@@ -37,7 +37,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 ### 四、结案检查
 
 - **为什么**：对话结束时常留下暂存脚本、截图、debug log、没拍板的决策和完结了还没删的进度档；逐项问使用者又很烦。
-- **规则**：使用者要结案时，先自己跑完五步再一次回报——清本对话产生的一次性残留（不确定来源、可重用、看起来重要的才先问）；盘整个对话还没拍板的 A 决策、没回覆的 W 提案、结案清单没验过的项目、做一半的事；**删进度档前先整理**：试验／路线结论、会再踩的坑走 `/wiki:review` 提案进知识库，使用者交代的长期规则提案进 CLAUDE.md，任务真的结束时总帐先在 `.claude/ledger-stats.md` 记一行「关系」统计（`review-stats.js` 用）再删，其余过程直接删；进度档完结就删、还有待办就搬到 `.claude/state/todo.md`（观察不搬）、要换对话接着做就整份重写成 5 KB 内的现况交接；最后给结论「可以关闭对话」或「还不能关＋原因」，要使用者决定的合成一个问题。
+- **规则**：使用者要结案时，先自己跑完六步再一次回报——清本对话产生的一次性残留（不确定来源、可重用、看起来重要的才先问）；盘整个对话还没拍板的 A 决策、没回覆的 W 提案、结案清单没验过的项目、做一半的事；**删进度档前先整理**：试验／路线结论、会再踩的坑走 `/wiki:review` 提案进知识库，使用者交代的长期规则提案进 CLAUDE.md，任务真的结束时总帐先在 `.claude/ledger-stats.md` 记一行「关系」统计（`review-stats.js` 用）再删，其余过程直接删；进度档完结就删、还有待办就搬到 `.claude/state/todo.md`（观察不搬）、要换对话接着做就整份重写成 5 KB 内的现况交接；有总表就更新本对话那一项的那一行、新冒出来的工作加成工项或插件、重发总表页面；最后给结论「可以关闭对话」或「还不能关＋原因」，要使用者决定的合成一个问题。
 - **检查时机**：手动。使用者输入 `/engineering-discipline:close`，或说「可以结案吗」「收工」「能关对话吗」时载入 skill；没有 hook。
 
 ### 四之一、不在场模式
@@ -45,6 +45,12 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **为什么**：开场规则预设使用者在场——要决定的事停下来问、卡住就交还。使用者离开几个小时时，这会让整段时间卡在等人。
 - **规则**：使用者说要离开（开工时讲或做到一半才讲都行），主对话用一则讯息列出任务清单与各自上限、写下 `.claude/state/away.md`（离开期间的锚点），然后不再停下来等：要决定的照建议选项先做并记成待决策；卡住、超时、原本要交还的，写交接、标未完成、换下一件；push、Release、删除、改 CLAUDE.md 这类收不回来的做到前一步就停；wiki 提案只列不写；报告不轮询。全部做完或到了预计回来的时间就出一份决策报告并停下。使用者回来时一次回报所有结果，合成一个问题。
 - **检查时机**：手动。使用者说「我要离开 N 小时」「接下来不在」「要出门／去睡了，你继续做」，或输入 `/engineering-discipline:away` 时载入 skill；没有 hook。
+
+### 四之二、总表（一个系统一份）
+
+- **为什么**：一件事一个对话，对话之间要有一个地方看得到「这个系统还有哪些事、各在什么状态」，新对话开场也要自动知道。
+- **规则**：一份总表＝一个系统（例如公会系统），正本是专案主资料夹的 `.claude/overview.md`，固定格式。系统里的子功能是工项（P1、P2…，每份总表从 1 编）；跟系统无关、临时插进来的是插件（X1、X2…，全专案一路往下编，不挡总表结束、没做完就带到下一份）。同时只有一份总表；没有分系统时可以只用插件区。一个对话只做一项，收工时只改自己那一行（先重读、精准替换、跑 `overview.py --check`）；新增工项或插件要使用者同意。专案原本有「整个专案一份」的旧报告时，冻结当纪录，没处理完的编号搬进各工项的报告。总表不进 git，只在这台电脑上。给使用者看的总表页面由 `overview.py --page` 转出来发成 Artifact，不手写。每个工项或插件需要时有自己的决策报告，编号在各报告里各自从 1 编，跨项目写成 P2-A1。总表结束前要把 todo.md 过一遍（现在修／延后／不修），系统的结论提案进知识库，总表封存到 `.claude/archive/`。
+- **检查时机**：开场 hook 有总表就附上（在 worktree 里开的对话也会找回主资料夹那一份）；结案检查多一步「更新总表」；`overview.py --check` 检查格式。
 
 ### 五、回答与决策
 
@@ -87,6 +93,7 @@ engineering-discipline-plugin/
         ├── mechanism-note/SKILL.md      /engineering-discipline:mechanism-note
         ├── close/SKILL.md               /engineering-discipline:close（结案检查）
         ├── away/SKILL.md                /engineering-discipline:away（不在场模式）
+        ├── overview/                    /engineering-discipline:overview（总表：SKILL.md、overview.py 检查与转页面、examples/、test_overview.py）
         ├── edge-browser/                /engineering-discipline:edge-browser（操控 Edge）
         │   ├── SKILL.md
         │   └── edge-cdp.js              纯 node 的 DevTools Protocol 工具
@@ -237,6 +244,7 @@ node plugins/engineering-discipline/scripts/review-stats.js <专案目录> --sin
 - 总帐写在该任务的进度档（专案有 `.claude/state/` 就放那里）。
 - 专案有知识库时，查原始意图先查知识库；查到而知识库没记载的，收工时列为知识候选。
 - 专案要求先写计画档时，机制笔记五行写进计画档当一节，不另写一份。
+- 总表正本是主资料夹的 `.claude/overview.md`（不进 git；`overview.html`、`.claude/archive/` 也不进）：开场有就附上，收工更新自己那一行。
 - 不在场模式的锚点档是 `.claude/state/away.md`：存在时开场会提醒照不在场规则继续（对话被压缩后也接得回来）；使用者回来、处理完就删。
 - 专案的功能地图放 `docs/catalog/`（不放知识库：读程式找得到的结构不进知识库）。
 

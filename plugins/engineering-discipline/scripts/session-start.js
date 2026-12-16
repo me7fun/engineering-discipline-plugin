@@ -2,7 +2,8 @@
  * session-start.js — SessionStart hook
  *
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」（含进度档格式）、「纠正变检查」、「派 agent：分工、小改分级与选模型」与「回答与决策」（≤60 行）。
- * 专案档只看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；另外读使用者层级 ~/.claude/settings.json（只读不写），
+ * 专案档：看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；读 .claude/overview.md（总表，有就附在最后，
+ * 超过 8 KB 截断；对话开在 worktree 时用 git rev-parse --git-common-dir 找回主资料夹那一份）。另外读使用者层级 ~/.claude/settings.json（只读不写），
  * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
  * permissions.defaultMode === "bypassPermissions"、skipDangerousModePermissionPrompt === true）。
  * 三项都在＝输出与原本相同；有缺（含档案不存在、读不到或 JSON 格式错＝视为三项全缺）＝在规则文字后附缺项提醒，
@@ -15,6 +16,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { spawnSync } = require("child_process");
 
 const LINES = [
   "[engineering-discipline] 動手前先畫機制（五個問題）",
@@ -45,13 +47,14 @@ const LINES = [
   "- 工具報 FAIL 先問「真實使用會不會這樣」。派驗證 agent 時 brief 寫明：只有使用者實際會遇到的錯才算 FAIL，工具報了但畫面與行為正常的寫「觀察」。",
   "- 每個發現的問題記一行總帳：壞在哪層／根因／修法／關係。「關係」只填固定字樣：新機制／舊問題重開／自己改出來的。總帳寫在該任務的進度檔（專案有 `.claude/state/` 就放那裡）。回報前先對總帳，避免修了又修、繞圈而不自知。總帳只屬於這個任務：任務真的結束才跟進度檔一起刪（刪前照結案檢查記一行統計），標「舊問題重開」的那幾條先提案進知識庫。",
   "- 進度檔只放現況（做到哪、下一步、待決策、相關路徑）和該任務的總帳；現況每次整份覆寫、總帳照留，不往下追加時間戳小節；使用者交代的長期規則寫進 CLAUDE.md，不寫進度檔。",
+  "- 總表：專案有 `.claude/overview.md`（有就附在開場內容最後）時，它是目前系統的工項（P）與臨時插件（X）清單，一個對話只做其中一項。冒出新工作照 overview skill 歸類並問用戶（屬於本系統→新工項；無關但現在做→新插件；用戶同意才加），現在不做的 bug 照三問記 todo.md；收工時更新自己那一行並重發總表頁面。",
   "",
   "糾正變檢查：同一件事被糾正第二次，或總帳出現「舊問題重開」時，要提文字規則或知識提案之前，先想能不能做成自動檢查（lint、測試、hook），能就改提這個；加任何 hook 或檢查都要用戶當次同意。做不成自動檢查的才寫成文字。",
   "",
   "閘門（hook 自動檢查）：這一輪第一次改正式程式碼前還沒寫機制筆記 → 提醒；派 Agent 的修改類 brief 缺機制筆記、收工宣稱修好卻缺改動影響聲明 → 提醒（warn）或擋下（block）。",
   "",
   "派 agent：分工、小改分級與選模型：",
-  "- 分工：主對話負責規劃、派工、驗收、彙整；改程式碼、跑腳本、git 寫入都派 agent 做。只有單檔、不碰程式碼的文件或規則編輯，主對話可以自己改。",
+  "- 分工：主對話負責規劃、派工、驗收、彙整；改程式碼、跑腳本、git 寫入都派 agent 做。只有單檔、不碰程式碼的文件或規則編輯，以及維護總表（改 overview.md、跑 overview.py、發總表頁面），主對話可以自己做。",
   "- 每一隻 agent 都明寫模型與思考量，不靠預設；不寫會沿用主對話的最高檔，額度很快用完。",
   "- 選法只看兩件事：判錯的代價多大、做法定了沒。",
   "  - 清單、盤點、跑現成腳本、彙整 → Sonnet，思考量中。",
@@ -68,7 +71,7 @@ const LINES = [
   "回答與決策：",
   "- 推理完、寫結論前，重讀用戶最初的問題：「原本問的是 X，我答的是 X 嗎？」不是就重答。多輪追問時每一則都對回最初那題，不是只對上一則。用戶問通則（之後的專案／流程／規則會不會…）時，主詞是流程、規則、模板本身，手上的個案只當例子。",
   "- 報告、記憶檔、規則檔只留正確內容：不寫「已改正」「用戶指出舊寫法誤導」這類修改過程，改文件就直接用新內容覆蓋。決策紀錄記「問了什麼、答案是什麼」；改了什麼只在對話回覆裡說。",
-  "- 要用戶決定的事編 A1、A2…，選項編 a、b、c…；文件或知識庫提案編 W1、W2…（不用甲乙丙丁）。同一任務內只增不重用，處理完的保留編號。每件寫白話「這是什麼、為什麼會這樣、不決定會怎樣」，2～3 個選項各寫改什麼、範圍多大、結果，標出建議與誰決定。",
+  "- 要用戶決定的事編 A1、A2…，選項編 a、b、c…；文件或知識庫提案編 W1、W2…（不用甲乙丙丁）。同一任務內只增不重用，處理完的保留編號（有總表時，一個工項或插件算一個任務；跨項目提到寫成 P2-A1）。每件寫白話「這是什麼、為什麼會這樣、不決定會怎樣」，2～3 個選項各寫改什麼、範圍多大、結果，標出建議與誰決定。",
   "- 同一任務累積 4 件以上待決策，或用戶說「統整一下」「哪些要決策」「出進度報告」→ 用 decision-report skill 出 HTML 報告發成 Artifact，終端只留連結與精簡版。",
 ];
 
@@ -136,6 +139,37 @@ const AWAY_NOTICE =
   "[engineering-discipline] 不在場模式進行中（.claude/state/away.md 存在）：先讀 away.md、載入 /engineering-discipline:away，照它的規則繼續；" +
   "使用者還沒回來，不要停下來問，也不要用純文字結束這一輪。使用者若在本輪說回來了，照該 skill 第 6 節回報。";
 
+// 總表永遠在主 checkout：先看对话目录，找不到再从 git common dir 推回主资料夹（worktree 里开的对话）
+const OVERVIEW_MAX = 8 * 1024;
+function findOverview() {
+  const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const direct = path.join(root, ".claude", "overview.md");
+  if (fs.existsSync(direct)) return direct;
+  const r = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 2000,
+    windowsHide: true,
+  });
+  if (r.status !== 0 || !r.stdout) return null;
+  const common = path.resolve(root, r.stdout.trim());
+  if (path.basename(common) !== ".git") return null; // bare repo 等：不猜
+  const main = path.join(path.dirname(common), ".claude", "overview.md");
+  return fs.existsSync(main) ? main : null;
+}
+
+function overviewBlock() {
+  const file = findOverview();
+  if (!file) return "";
+  let text = fs.readFileSync(file, "utf8");
+  let note = "";
+  if (Buffer.byteLength(text, "utf8") > OVERVIEW_MAX) {
+    text = Buffer.from(text, "utf8").subarray(0, OVERVIEW_MAX).toString("utf8").replace(/\uFFFD+$/, "");
+    note = "\n（總表超過 8 KB，只附前面一段；照 overview skill 第 1 節精簡）";
+  }
+  return `[engineering-discipline] 目前的總表（${file}，正本；規則見 /engineering-discipline:overview）：\n${text.trim()}${note}`;
+}
+
 function main() {
   let context = LINES.join("\n");
   let away = false;
@@ -153,6 +187,12 @@ function main() {
   } catch (_) {
     // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
     context = LINES.join("\n");
+  }
+  try {
+    const ov = overviewBlock();
+    if (ov) context += "\n\n" + ov;
+  } catch (_) {
+    // 读不到总表：照常输出其余内容
   }
   process.stdout.write(
     JSON.stringify({
