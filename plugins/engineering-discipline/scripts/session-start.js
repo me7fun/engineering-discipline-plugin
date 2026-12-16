@@ -51,7 +51,7 @@ const LINES = [
   "- 工具報 FAIL 先問「真實使用會不會這樣」。派驗證 agent 時 brief 寫明：只有使用者實際會遇到的錯才算 FAIL，工具報了但畫面與行為正常的寫「觀察」。",
   "- 每個發現的問題記一行總帳：壞在哪層／根因／修法／關係。「關係」只填固定字樣：新機制／舊問題重開／自己改出來的。總帳寫在該任務的進度檔（專案有 `.claude/state/` 就放那裡）。回報前先對總帳，避免修了又修、繞圈而不自知。總帳只屬於這個任務：任務真的結束才跟進度檔一起刪（刪前照結案檢查記一行統計），標「舊問題重開」的那幾條先提案進知識庫。",
   "- 進度檔只放現況（做到哪、下一步、待決策、相關路徑）和該任務的總帳；現況每次整份覆寫、總帳照留，不往下追加時間戳小節；使用者交代的長期規則寫進 CLAUDE.md，不寫進度檔。",
-  "- 總表：專案有 `.claude/overview.md`（有就附在開場內容最後）時，它是目前系統的工項（P）與臨時插件（X）清單，一個對話只做其中一項。冒出新工作照 overview skill 歸類並問用戶（屬於本系統→新工項；無關但現在做→新插件；用戶同意才加），現在不做的 bug 照三問記 todo.md；每個工項開工就開自己的報告；要用戶決定的事寫進報告和總表那一行的「等你」欄，對話只說「報告上有新的 A2」；狀態有變就更新自己那一行並重發總表頁面。",
+  "- 總表：專案有 `.claude/overview.md`（有就附在開場內容最後）時，它是目前系統的工項（P）與臨時插件（X）清單，一個對話只做其中一項。冒出新工作照 overview skill 歸類並問用戶（屬於本系統→新工項；無關但現在做→新插件；用戶同意才加），現在不做的 bug 照三問記 todo.md；每個工項開工就開自己的報告；要用戶決定的事寫進報告和總表那一行的「等你」欄，對話只說「報告上有新的 A2」；狀態有變就更新自己那一行並重發總表頁面。用戶要好幾項同時做（「平行做 P5、P6」），照 /engineering-discipline:dispatch 開背景對話（開 worktree、開背景對話、盯狀態由調度對話自己做）。",
   "",
   "糾正變檢查：同一件事被糾正第二次，或總帳出現「舊問題重開」時，要提文字規則或知識提案之前，先想能不能做成自動檢查（lint、測試、hook），能就改提這個；加任何 hook 或檢查都要用戶當次同意。做不成自動檢查的才寫成文字。",
   "",
@@ -134,10 +134,14 @@ function buildSettingsReminder() {
 }
 
 // 不在场模式进行中（.claude/state/away.md 存在）：对话被压缩后也要接回不在场规则，且不能停下来问使用者
+// 背景对话（调度派出的）不算：不在场模式要它「不停下来、不用纯文字结束」，跟「用文字问完就停」冲突；对话开在 linked worktree 看主资料夹那一份
 function awayActive() {
-  const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  return fs.existsSync(path.join(root, ".claude", "state", "away.md"));
+  return !!lib.awayFile(process.env.CLAUDE_PROJECT_DIR || process.cwd(), process.env);
 }
+
+const BG_NOTICE =
+  "[engineering-discipline] 這是背景對話（claude --bg 開的，用戶不在旁邊看）：照派工指令做，不要停下來問設定類的事。" +
+  "不能用選擇題視窗；要用戶決定的事寫進自己的報告並同步總表「等你」欄，再用一般文字在這裡問一次（選項寫 a、b、c），問完就結束這一輪等回覆。";
 
 const AWAY_NOTICE =
   "[engineering-discipline] 不在場模式進行中（.claude/state/away.md 存在）：先讀 away.md、載入 /engineering-discipline:away，照它的規則繼續；" +
@@ -228,14 +232,19 @@ function main(input) {
   try {
     away = awayActive();
   } catch (_) {}
+  const bg = lib.isBackgroundSession(process.env);
   try {
     let reminder = buildSettingsReminder();
     if (reminder && away) {
       // 不在场时不问，改记进「等使用者动手的」
       reminder = reminder.replace(/請在本輪第一則回覆主動問使用者[^\n]*$/, "不在場模式中：不要問，記進 away.md「等使用者動手的」。");
+    } else if (reminder && bg) {
+      // 背景对话不问：开场第一则就停下来问，派工就卡住了
+      reminder = reminder.replace(/請在本輪第一則回覆主動問使用者[^\n]*$/, "背景對話中：不要問，照派工指令做事。");
     }
     if (reminder) context += "\n\n" + reminder;
     if (away) context += "\n\n" + AWAY_NOTICE;
+    if (bg) context += "\n\n" + BG_NOTICE;
   } catch (_) {
     // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
     context = LINES.join("\n");

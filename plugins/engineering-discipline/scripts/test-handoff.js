@@ -36,6 +36,10 @@ function sandbox() {
   return { dir, root, home, transcript, git: g };
 }
 
+function env_(sb, extra) {
+  return env(sb, extra);
+}
+
 function env(sb, extra) {
   const e = Object.assign({}, process.env, { HOME: sb.home, USERPROFILE: sb.home, CLAUDE_PROJECT_DIR: sb.root }, extra || {});
   delete e.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
@@ -1018,4 +1022,320 @@ test("总表同步：档名要完整比对，ui.md 不会配到 guild-ui.md", ()
   assert.strictEqual(o.rowFor(t, "C:\\p\\.claude\\state\\guild-ui.md"), "P1");
   assert.strictEqual(o.rowFor(t, "/p/.claude/state/i.md"), "");
   assert.strictEqual(o.rowFor("| X3 | c | 排隊 | — | 進度檔：ui.md |", "/p/.claude/state/ui.md"), "X3");
+});
+
+// ---------- 调度：背景对话挡选择题视窗、dispatch-watch ----------
+
+test("bg-ask-gate：背景对话（有 CLAUDE_JOB_DIR、没有 ATTENDED=1）挡选择题视窗；前景放行", () => {
+  const g = require("./bg-ask-gate");
+  const ask = { tool_name: "AskUserQuestion", tool_input: {} };
+  assert.strictEqual(g.decide(ask, {}), null);
+  assert.strictEqual(g.decide(ask, { CLAUDE_CODE_SESSION_ATTENDED: "1" }), null);
+  const d = g.decide(ask, { CLAUDE_JOB_DIR: "/x/.claude/jobs/1" });
+  assert.strictEqual(d.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /一般文字/);
+  assert.ok(g.decide(ask, { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_JOB_DIR: "/x" }));
+  assert.strictEqual(g.decide(ask, { CLAUDE_CODE_SESSION_ATTENDED: "0" }), null, "只有 ATTENDED=0、没有 JOB_DIR 不算");
+  assert.strictEqual(g.decide(ask, { CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_JOB_DIR: "/x" }), null, "有人看着就不算（JOB_DIR 漏出去的情况）");
+  assert.strictEqual(g.decide({ tool_name: "Bash" }, { CLAUDE_JOB_DIR: "/x" }), null);
+  const r = spawnSync("node", [path.join(SCRIPTS, "bg-ask-gate.js")], { input: JSON.stringify(ask), env: Object.assign({}, process.env, { CLAUDE_JOB_DIR: "/x", CLAUDE_CODE_SESSION_ATTENDED: "0" }), encoding: "utf8" });
+  assert.strictEqual(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+function fakeClaude() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ed-fake-claude-"));
+  const state = path.join(dir, "agents.json");
+  const bin = path.join(dir, "claude");
+  fs.writeFileSync(
+    bin,
+    "#!/usr/bin/env node\n" +
+      "const fs=require('fs');const a=process.argv.slice(2);\n" +
+      `const st=${JSON.stringify(state)};\n` +
+      "if(fs.existsSync(st+'.fail')){process.exit(1)}\n" +
+      "if(a[0]==='agents'){fs.appendFileSync(st+'.calls','x');process.stdout.write(fs.readFileSync(st,'utf8'))}\n" +
+      "else if(a[0]==='logs'){process.stdout.write('\\x1b[>1u\\x1b[1m工作中\\x1b[0m\\r\\n寫好了 one.txt\\n\\x1b]0;title\\x07P5 完成\\n\\x1b7\\x1b(B')}\n"
+  );
+  fs.chmodSync(bin, 0o755);
+  return { dir, state, bin };
+}
+
+function polls(fc) {
+  try {
+    return fs.readFileSync(fc.state + ".calls", "utf8").length;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/** 等假的 claude 被查过至少 n 次（watcher 的第一次查询已经做完）才继续，不靠固定时间差 */
+async function afterPolls(fc, n) {
+  const f = fc.state + ".calls";
+  for (let i = 0; i < 600; i++) {
+    try {
+      if (fs.readFileSync(f, "utf8").length >= n) return;
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+function watch(fc, args, onStart, extraEnv) {
+  return new Promise((resolve) => {
+    const { spawn } = require("child_process");
+    const p = spawn("node", [path.join(SCRIPTS, "dispatch-watch.js"), ...args], {
+      env: Object.assign({}, process.env, { CLAUDE_BIN: fc.bin, DISPATCH_WATCH_SLEEP_MS: "200", CLAUDE_PROJECT_DIR: fc.dir }, extraEnv || {}),
+    });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("close", (code) => resolve({ code, out }));
+    if (onStart) setTimeout(onStart, 500);
+  });
+}
+
+test("dispatch-watch：在做事的停下来就结束，印出判读、总表那一行、去掉控制码的 log；只收编号字元", async () => {
+  const fc = fakeClaude();
+  const sb = sandbox();
+  fs.writeFileSync(path.join(sb.root, ".claude", "overview.md"), "# 總表：t\n\n## 工項\n| 編號 | 工項 | 狀態 | 等你 | 細節 |\n|---|---|---|---|---|\n| P5 | 甲 | 完成 | — | — |\n");
+  const agents = [
+    { id: "aaaa1111", name: "P5", status: "busy", state: "working" },
+    { id: "bbbb2222", name: "P6", status: "busy", state: "working" },
+  ];
+  fs.writeFileSync(fc.state, JSON.stringify(agents));
+  const r = await watch(fc, ["P5=aaaa1111", "P6=bbbb2222", "--max-minutes", "1", "x;rm"], () => {
+    agents[0] = { id: "aaaa1111", name: "P5", status: "idle", state: "blocked" };
+    fs.writeFileSync(fc.state, JSON.stringify(agents));
+  }, { CLAUDE_PROJECT_DIR: sb.root });
+  assert.strictEqual(r.code, 0);
+  assert.match(r.out, /P5（aaaa1111，P5）：idle \/ blocked/);
+  assert.match(r.out, /總表那一行：\| P5 \| 甲 \| 完成/);
+  assert.match(r.out, /P5 完成/);
+  assert.ok(!/[\x00-\x08\x0b-\x1f]/.test(r.out.replace(/\n/g, "")), "去掉终端控制码");
+  assert.ok(!/P6（/.test(r.out), "还在做事的不列");
+});
+
+test("dispatch-watch：一开始就停着的、编号找不到的，过了缓冲时间就报；都在做事就超时 exit 2；claude 跑不出来 exit 3", async () => {
+  const fc = fakeClaude();
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }]));
+  const r = await watch(fc, ["P5=aaaa1111", "--grace", "0", "--max-minutes", "1"]);
+  assert.strictEqual(r.code, 0, "一开始就停着的");
+  assert.match(r.out, /停下來了/);
+  const r2 = await watch(fc, ["P7=cccc3333", "--grace", "0", "--max-minutes", "1"]);
+  assert.strictEqual(r2.code, 0);
+  assert.match(r2.out, /不在清單上/);
+
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "busy", state: "working" }]));
+  const r3 = await watch(fc, ["aaaa1111", "--max-minutes", "0.01"]);
+  assert.strictEqual(r3.code, 2);
+  assert.match(r3.out, /沒有變化。還在做事：/);
+
+  fs.writeFileSync(fc.state + ".fail", "");
+  const r4 = await watch(fc, ["aaaa1111", "--max-minutes", "1"]);
+  assert.strictEqual(r4.code, 3);
+});
+
+test("dispatch-watch：判读、编号比对、真实一点的控制码、参数", () => {
+  const w = require("./dispatch-watch");
+  assert.match(w.meaning({ status: "waiting", state: "blocked", waitingFor: "input needed" }), /claude attach/);
+  assert.match(w.meaning(w.snap(undefined)), /不在清單上/);
+  assert.match(w.meaning({ status: "", state: "failed", waitingFor: "" }), /失敗/);
+  const list = [{ id: "aaaa1111" }, { id: "aaaa2222" }];
+  assert.strictEqual(w.find(list, "aaaa"), undefined, "不足 8 码不做前缀比对");
+  assert.strictEqual(w.find(list, "aaaa2222").id, "aaaa2222");
+  assert.strictEqual(w.find(list, "aaaa2222-full-uuid").id, "aaaa2222");
+  const raw = "\x1b[>1u\x1b[?2004h\x1b7\x1b(B\x1b=\x1bP1;2|data\x1b\\\x1b]0;title\x07\x1b[38;5;12m寫好了\x1b[0m\r\nP5 完成\x1b8\x1b[<u";
+  assert.strictEqual(w.cleanLog(raw), "寫好了\nP5 完成");
+  const a = w.parseArgs(["--every", "abc", "P5=aaaa1111", "bad id", "Q1=aaaa1111"], { dispatch: { pollSeconds: 40 } });
+  assert.strictEqual(a.every, 40, "看不懂的值用设定的预设");
+  assert.deepStrictEqual(a.watch, [{ item: "P5", id: "aaaa1111", parked: false }]);
+});
+
+test("loadConfig：dispatch 设定逐栏覆盖；worktree 里没有设定档时读主资料夹那一份", () => {
+  const sb = sandbox();
+  const lib = require("./lib");
+  fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ dispatch: { maxParallel: 5, pollSeconds: 2 } }));
+  const prevHome = process.env.HOME;
+  process.env.HOME = sb.home;
+  let cfg, wtCfg;
+  try {
+    cfg = lib.loadConfig(sb.root);
+    const wt = path.join(sb.root, ".claude", "worktrees", "p5");
+    sb.git("worktree", "add", "-q", wt, "-b", "dispatch/p5");
+    wtCfg = lib.loadConfig(wt);
+  } finally {
+    process.env.HOME = prevHome;
+  }
+  assert.strictEqual(wtCfg.dispatch.maxParallel, 5, "worktree 读主资料夹的设定");
+  assert.strictEqual(cfg.dispatch.maxParallel, 5);
+  assert.strictEqual(cfg.dispatch.pollSeconds, 30, "低于 5 秒不收");
+  assert.strictEqual(lib.DEFAULT_CONFIG.dispatch.maxParallel, 3);
+});
+
+test("dispatch-watch：:parked 的停着不报，等它又做事再停下来才报", async () => {
+  const fc = fakeClaude();
+  const agents = [{ id: "aaaa1111", status: "idle", state: "blocked" }];
+  fs.writeFileSync(fc.state, JSON.stringify(agents));
+  const r0 = await watch(fc, ["P5=aaaa1111:parked", "--grace", "0", "--max-minutes", "0.02"]);
+  assert.strictEqual(r0.code, 2, "停着不报");
+  let step = 0;
+  const r = await watch(fc, ["P5=aaaa1111:parked", "--grace", "0", "--max-minutes", "1"], async () => {
+    const n = polls(fc);
+    await afterPolls(fc, n + 1);
+    fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "busy", state: "working" }]));
+    await afterPolls(fc, polls(fc) + 2); // 确定被看到在做事
+    fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }]));
+    step = 1;
+  });
+  assert.strictEqual(step, 1);
+  assert.strictEqual(r.code, 0, "又做事再停下来就报");
+  const w = require("./dispatch-watch");
+  assert.match(w.meaning({ status: "idle", state: "blocked", waitingFor: "x" }), /停下來了/, "只有 status waiting 才算卡在视窗");
+});
+
+test("mainRoot：只有 linked worktree 才推回主资料夹；子资料夹、一般 checkout 不推；local 设定在 worktree 里也读得到", () => {
+  const sb = sandbox();
+  const lib = require("./lib");
+  const sub = path.join(sb.root, "sub");
+  fs.mkdirSync(sub);
+  assert.strictEqual(lib.mainRoot(sb.root), null);
+  assert.strictEqual(lib.mainRoot(sub), null, "子资料夹不往上找");
+  const wt = path.join(sb.root, ".claude", "worktrees", "p9");
+  sb.git("worktree", "add", "-q", wt, "-b", "dispatch/p9");
+  assert.strictEqual(fs.realpathSync(lib.mainRoot(wt)), fs.realpathSync(sb.root));
+  fs.mkdirSync(path.join(wt, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(wt, ".claude", "engineering-discipline.config.json"), JSON.stringify({ dispatch: { maxParallel: 2 } }));
+  fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.local.json"), JSON.stringify({ overviewSync: false }));
+  const prevHome = process.env.HOME;
+  process.env.HOME = sb.home;
+  try {
+    const cfg = lib.loadConfig(wt);
+    assert.strictEqual(cfg.dispatch.maxParallel, 2, "worktree 有的用 worktree 的");
+    assert.strictEqual(cfg.overviewSync, false, "worktree 没有的 local 读主资料夹的");
+  } finally {
+    process.env.HOME = prevHome;
+  }
+});
+
+test("session-start：背景对话不算不在场模式，附背景对话说明；前景在 worktree 里看得到主资料夹的 away.md", () => {
+  const sb = sandbox();
+  fs.writeFileSync(path.join(sb.root, ".claude", "state", "away.md"), "# away\n");
+  const wt = path.join(sb.root, ".claude", "worktrees", "p8");
+  sb.git("worktree", "add", "-q", wt, "-b", "dispatch/p8");
+  const runSS = (env) => {
+    const r = spawnSync("node", [path.join(SCRIPTS, "session-start.js")], {
+      input: JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: "s1" }),
+      env: Object.assign(env_(sb), { CLAUDE_PROJECT_DIR: wt }, env),
+      encoding: "utf8",
+      timeout: 20000,
+    });
+    return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  };
+  const bg = runSS({ CLAUDE_JOB_DIR: "/x/.claude/jobs/1", CLAUDE_CODE_SESSION_ATTENDED: "0" });
+  assert.ok(!/不在場模式進行中/.test(bg), "背景对话不收不在场说明");
+  assert.match(bg, /這是背景對話/);
+  const fg = runSS({ CLAUDE_CODE_SESSION_ATTENDED: "1" });
+  assert.match(fg, /不在場模式進行中/);
+  assert.ok(!/這是背景對話/.test(fg));
+});
+
+test("dispatch-watch：:parked 没被看到在做事、但样子变了（很快做完、失败、不见）也会报", async () => {
+  for (const after of [[{ id: "aaaa1111", status: "idle", state: "done" }], [{ id: "aaaa1111", status: "idle", state: "failed" }], []]) {
+    const fc = fakeClaude();
+    fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "waiting", state: "blocked", waitingFor: "input needed" }]));
+    const r = await watch(fc, ["P5=aaaa1111:parked", "--grace", "0", "--max-minutes", "1"], async () => {
+      await afterPolls(fc, 1);
+      fs.writeFileSync(fc.state, JSON.stringify(after));
+    });
+    assert.strictEqual(r.code, 0, JSON.stringify(after));
+  }
+  const fc = fakeClaude();
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }, { id: "bbbb2222", status: "busy", state: "working" }]));
+  const r = await watch(fc, ["P5=aaaa1111:parked", "P6=bbbb2222", "--grace", "0", "--max-minutes", "0.02"]);
+  assert.strictEqual(r.code, 2);
+  assert.match(r.out, /仍停著等用戶/);
+  assert.match(r.out, /還在做事：P6/);
+});
+
+test("mainRoot／findOverview：路径经过符号连结的子资料夹不误判成 worktree；总表从子资料夹找得到", () => {
+  const sb = sandbox();
+  const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "edlink-")), "l");
+  fs.symlinkSync(sb.root, link);
+  const sub = path.join(link, "a", "b");
+  fs.mkdirSync(sub, { recursive: true });
+  delete require.cache[require.resolve("./lib")];
+  const lib = require("./lib");
+  assert.strictEqual(lib.mainRoot(sub), null, "符号连结底下的子资料夹不是 worktree");
+  fs.writeFileSync(path.join(sb.root, ".claude", "overview.md"), "# 總表\n");
+  const prev = process.env.CLAUDE_PROJECT_DIR;
+  process.env.CLAUDE_PROJECT_DIR = sub;
+  try {
+    const f = lib.findOverview();
+    assert.ok(f && fs.realpathSync(f) === fs.realpathSync(path.join(sb.root, ".claude", "overview.md")), "子资料夹找得到总表");
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+    else process.env.CLAUDE_PROJECT_DIR = prev;
+  }
+});
+
+test("dispatch-watch：:parked 的基准存档——两个 watcher 之间做完了，下一个一开就报；总表那一行读到空的不算变", async () => {
+  const fc = fakeClaude();
+  fs.mkdirSync(path.join(fc.dir, ".claude"), { recursive: true });
+  const ov = path.join(fc.dir, ".claude", "overview.md");
+  fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n| P5 | 等你 |\n");
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }]));
+  const r0 = await watch(fc, ["P5=aaaa1111:parked", "--max-minutes", "0.01"]);
+  assert.strictEqual(r0.code, 2);
+  assert.match(r0.out, /總表：\| P5 \| 等你 \|/, "exit 2 也印总表那一行");
+  const saved = JSON.parse(fs.readFileSync(path.join(fc.dir, ".claude", "state", "dispatch-watch.json"), "utf8"));
+  assert.ok(saved.aaaa1111 && /等你/.test(saved.aaaa1111.row));
+  // 总表那一行暂时读不到（别的对话正在写）：不报
+  fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n");
+  const r1 = await watch(fc, ["P5=aaaa1111:parked", "--max-minutes", "0.01"]);
+  assert.strictEqual(r1.code, 2, "读到空的那一行不算变");
+  // 空档里用户 attach 回答、它做完：下一个 watcher 一开就报
+  fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n| P5 | 完成 |\n");
+  const r2 = await watch(fc, ["P5=aaaa1111:parked", "--max-minutes", "1"]);
+  assert.strictEqual(r2.code, 0, "跟存档的基准不同就报");
+  // 没有基准、一看就不见了：直接报
+  const fc2 = fakeClaude();
+  fs.writeFileSync(fc2.state, "[]");
+  const r3 = await watch(fc2, ["P5=aaaa1111:parked", "--max-minutes", "1"]);
+  assert.strictEqual(r3.code, 0);
+});
+
+test("mainRoot：符号连结直接指到子资料夹，也不误判、不读到别的 repo", () => {
+  const sb = sandbox();
+  const sub = path.join(sb.root, "a", "b");
+  fs.mkdirSync(sub, { recursive: true });
+  const other = sandbox();
+  const link = path.join(other.root, "x", "sub");
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(sub, link);
+  fs.writeFileSync(path.join(other.root, ".claude", "overview.md"), "# other\n");
+  fs.writeFileSync(path.join(sb.root, ".claude", "overview.md"), "# mine\n");
+  delete require.cache[require.resolve("./lib")];
+  const lib = require("./lib");
+  assert.strictEqual(lib.mainRoot(link), null);
+  const prev = process.env.CLAUDE_PROJECT_DIR;
+  process.env.CLAUDE_PROJECT_DIR = link;
+  try {
+    assert.strictEqual(fs.readFileSync(lib.findOverview(), "utf8"), "# mine\n");
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+    else process.env.CLAUDE_PROJECT_DIR = prev;
+  }
+});
+
+test("dispatch-watch：:parked 基准那时总表那一行读到空的，之后读到了补上，再变就报", async () => {
+  const fc = fakeClaude();
+  fs.mkdirSync(path.join(fc.dir, ".claude"), { recursive: true });
+  const ov = path.join(fc.dir, ".claude", "overview.md");
+  fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n");
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }]));
+  const r = await watch(fc, ["P5=aaaa1111:parked", "--max-minutes", "1"], async () => {
+    await afterPolls(fc, 1);
+    fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n| P5 | 等你 |\n");
+    await afterPolls(fc, polls(fc) + 2);
+    fs.writeFileSync(ov, "| 編號 | 狀態 |\n|---|---|\n| P5 | 完成 |\n");
+  });
+  assert.strictEqual(r.code, 0);
+  assert.match(r.out, /完成/);
 });

@@ -36,6 +36,8 @@ const DEFAULT_CONFIG = {
   codePaths: [],
   // 总表同步提醒（overview-sync.js）：这一轮改了进度档、总表却没动时提醒一次；false＝关掉
   overviewSync: true,
+  // 调度（dispatch skill）：同时最多几个背景对话、盯状态的间隔秒数
+  dispatch: { maxParallel: 3, pollSeconds: 30 },
   // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
   autoHandoff: {
     enabled: true,
@@ -120,6 +122,13 @@ function mergeLayer(base, layer) {
     out[k] = base[k].concat(asStringArray(layer[k]));
   }
   if (typeof layer.overviewSync === "boolean") out.overviewSync = layer.overviewSync;
+  const dp = layer.dispatch;
+  if (dp && typeof dp === "object" && !Array.isArray(dp)) {
+    const merged = Object.assign({}, base.dispatch);
+    if (Number.isInteger(dp.maxParallel) && dp.maxParallel >= 1) merged.maxParallel = dp.maxParallel;
+    if (Number.isInteger(dp.pollSeconds) && dp.pollSeconds >= 5) merged.pollSeconds = dp.pollSeconds;
+    out.dispatch = merged;
+  }
   const ah = layer.autoHandoff;
   if (ah && typeof ah === "object" && !Array.isArray(ah)) {
     const merged = Object.assign({}, base.autoHandoff);
@@ -135,12 +144,18 @@ function mergeLayer(base, layer) {
 /** 读设定：缺档或坏档一律跳过该层（fail-safe，最终至少是内建预设） */
 function loadConfig(root) {
   const home = os.homedir();
-  const layers = [
-    path.join(home, ".claude", "engineering-discipline.json"),
-    path.join(root, ".claude", "engineering-discipline.config.json"),
-    path.join(root, ".claude", "engineering-discipline.config.local.json"),
-  ];
-  let cfg = Object.assign({}, DEFAULT_CONFIG, { autoHandoff: Object.assign({}, DEFAULT_CONFIG.autoHandoff) });
+  // 专案层级设定档：每个档各自找——对话开在 linked worktree（例如调度派出的背景对话）而 worktree 里没有这个档时，
+  // 读主资料夹那一份（config.json 通常进 git、worktree 里有；config.local.json 不进 git，只在主资料夹）
+  const names = ["engineering-discipline.config.json", "engineering-discipline.config.local.json"];
+  let main;
+  const pick = (n) => {
+    const here = path.join(root, ".claude", n);
+    if (fs.existsSync(here)) return here;
+    if (main === undefined) main = mainRoot(root);
+    return main && main !== root ? path.join(main, ".claude", n) : here;
+  };
+  const layers = [path.join(home, ".claude", "engineering-discipline.json"), pick(names[0]), pick(names[1])];
+  let cfg = Object.assign({}, DEFAULT_CONFIG, { autoHandoff: Object.assign({}, DEFAULT_CONFIG.autoHandoff), dispatch: Object.assign({}, DEFAULT_CONFIG.dispatch) });
   for (const p of layers) cfg = mergeLayer(cfg, readJsonSafe(p));
   return cfg;
 }
@@ -427,28 +442,98 @@ function readStdinJson() {
 }
 
 /**
- * 总表（.claude/overview.md）永远在主 checkout：先看对话目录，找不到再从 git common dir 推回主资料夹（worktree 里开的对话）。
- * 找不到回 null。
+ * git 资料：{ linked, main }。main＝主 checkout（common dir 的上一层；bare repo 等推不出来为 null）；
+ * linked＝root 在 linked worktree 里（git-dir 跟 git-common-dir 不同）。两边先 realpath 再比，
+ * 路径经过符号连结（macOS 的 /var → /private/var）时子资料夹不会被误判成 worktree。不是 git 回 null。
+ */
+const _gitInfoCache = new Map();
+function gitInfo(root) {
+  if (_gitInfoCache.has(root)) return _gitInfoCache.get(root);
+  let out = null;
+  try {
+    const r = require("child_process").spawnSync("git", ["rev-parse", "--git-dir", "--git-common-dir"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 2000,
+      windowsHide: true,
+    });
+    if (r.status === 0 && r.stdout) {
+      // git 给的相对路径是从实体 cwd 算的：先把 root 换成实体路径再接（root 本身是指到子资料夹的符号连结时也不会接错）
+      let base = root;
+      try {
+        base = fs.realpathSync(root);
+      } catch (_) {}
+      const real = (x) => {
+        const p = path.resolve(base, x.trim());
+        try {
+          return fs.realpathSync(p);
+        } catch (_) {
+          return p;
+        }
+      };
+      const [gitDir, commonDir] = r.stdout.trim().split(/\r?\n/).map(real);
+      if (gitDir && commonDir) {
+        const main = path.basename(commonDir) === ".git" ? path.dirname(commonDir) : null;
+        out = { linked: gitDir !== commonDir, main };
+      }
+    }
+  } catch (_) {}
+  _gitInfoCache.set(root, out);
+  return out;
+}
+
+/**
+ * 主资料夹（主 checkout）：只在 root 是 linked worktree 时才推；一般 checkout、repo 的子资料夹、不是 git、bare repo 等回 null。
+ * 给设定档与不在场模式用（这两个本来就不往上找）。
+ */
+function mainRoot(root) {
+  const g = gitInfo(root);
+  return g && g.linked && g.main ? g.main : null;
+}
+
+/**
+ * 总表（.claude/overview.md）是整个 repo 共用一份、放在主 checkout：先看对话目录，找不到就看主 checkout 那一份
+ * （对话开在 repo 子资料夹或 linked worktree 都找得到）。找不到回 null。
  */
 function findOverview() {
   const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const direct = path.join(root, ".claude", "overview.md");
   if (fs.existsSync(direct)) return direct;
-  const r = require("child_process").spawnSync("git", ["rev-parse", "--git-common-dir"], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 2000,
-    windowsHide: true,
-  });
-  if (r.status !== 0 || !r.stdout) return null;
-  const common = path.resolve(root, r.stdout.trim());
-  if (path.basename(common) !== ".git") return null; // bare repo 等：不猜
-  const main = path.join(path.dirname(common), ".claude", "overview.md");
-  return fs.existsSync(main) ? main : null;
+  const g = gitInfo(root);
+  const main = g && g.main;
+  if (!main) return null;
+  const file = path.join(main, ".claude", "overview.md");
+  return fs.existsSync(file) ? file : null;
+}
+
+/**
+ * 不在场模式的 away.md：对话目录有就用它；对话开在 linked worktree 时看主资料夹那一份。
+ * 背景对话（调度派出的）照派工指令做，不算不在场模式。没有回 null。
+ */
+function awayFile(root, env) {
+  if (isBackgroundSession(env || process.env)) return null;
+  const here = path.join(root, ".claude", "state", "away.md");
+  if (fs.existsSync(here)) return here;
+  const main = mainRoot(root);
+  const there = main && main !== root ? path.join(main, ".claude", "state", "away.md") : "";
+  return there && fs.existsSync(there) ? there : null;
+}
+
+/**
+ * 是不是背景对话（claude --bg 开的）：实测背景对话有 CLAUDE_JOB_DIR、CLAUDE_CODE_SESSION_ATTENDED=0；
+ * 前景对话 CLAUDE_CODE_SESSION_ATTENDED=1。明说有人看着（=1）就不算；否则要有 CLAUDE_JOB_DIR 才算。
+ */
+function isBackgroundSession(env) {
+  const e = env || process.env;
+  if (String(e.CLAUDE_CODE_SESSION_ATTENDED || "") === "1") return false;
+  return !!e.CLAUDE_JOB_DIR;
 }
 
 module.exports = {
   findOverview,
+  mainRoot,
+  awayFile,
+  isBackgroundSession,
   TAG,
   DEFAULT_CONFIG,
   projectRoot,

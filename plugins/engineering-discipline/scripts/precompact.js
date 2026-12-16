@@ -47,7 +47,7 @@ function baseLines(away, handoffPath) {
 function main(data) {
   const root = lib.projectRoot();
   const now = Date.now();
-  const away = fs.existsSync(path.join(root, ".claude", "state", "away.md"));
+  const away = !!lib.awayFile(root, process.env); // 背景对话不算；linked worktree 看主资料夹那一份（跟 session-start 同一套）
   const sid = data && data.session_id;
   const transcript = data && data.transcript_path && fs.existsSync(data.transcript_path) ? data.transcript_path : "";
   const cwd = (data && data.cwd && fs.existsSync(data.cwd) && data.cwd) || root;
