@@ -56,8 +56,15 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 - **为什么**：一件事做到一半要换对话（context 快满、换电脑、想重开）时，以前要另外交代一大段，才不会漏掉还在跑的 agent、没核准的提案、交接档名。
 - **规则**：说「交接」「换对话」「context 快满了」→ 等背景工作回报、清残留、把进度档整份重写成交接用的现况（做到哪、下一步、待使用者决定含没核准的提案编号、相关路径；总帐照留）、有总表就更新自己那一行，最后给一行「接续 .claude/state/<任务名>.md」。新对话收到「接续 …」只读那份交接档与总表，五行内确认现况，没有要问的就直接做下一步。事情做完用结案检查，没做完用交接。
-- **自动压缩**：Claude Code 在 context 快满时会自动压缩、对话继续跑，不会因为满了就停（使用者不在时也一样；前提是自动压缩没被关掉）。PreCompact hook 告诉压缩摘要要保留什么（目前的 P／X、进度档路径、等使用者的编号、使用者交代的限制、改过与验过什么）；压缩后开场 hook 以 `source=compact` 再跑一次，提醒先重读进度档（不在场模式另读 away.md）再继续。
-- **检查时机**：交接手动（skill）；压缩前后由 hook 自动处理。
+- **自动交接**：Claude Code 在 context 快满时会自动压缩、对话继续跑（使用者不在时也一样；前提是自动压缩没被关掉）。为了压缩后不用重新摸索进度，快到压缩点时由 hook 提醒 Claude 先把进度档写成交接格式：
+  - 门槛看「离自动压缩点还剩多少 tokens」，不看百分比（一步吃掉的 context 跟视窗大小无关）。压缩点＝自动压缩视窗 − 约 33K（官方：400K 视窗约 367K、1M 视窗约 967K 压缩）；视窗依序取设定 `autoHandoff.compactAt`、环境变数 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`、settings 档的 `modelSettings`／`autoCompactWindow`、模型预设（原生 1M 的新模型 400K）。环境变数不带单位的数字就是 tokens（官方：`=200` 是 200 tokens，拉到 100K 下限）。`modelSettings` 只认完全相同或只差日期后缀的模型名；它写 `"auto"`（`/autocompact auto`）就用模型预设，不往下读顶层的 `autoCompactWindow`。设了 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`：压缩点取「视窗×百分比」与预设点较早的；原生 1M 模型在云端以外、没指定视窗时，视窗照官方改成 1M。同一个模型、同一个视窗之前真的自动压缩过（不是闲置压缩），当时的用量比推算早（但不低于推算的六成）就用它；用量超过它 20K 还没压缩＝这笔纪录不对，删掉。对话纪录里的真实用量超过推算的压缩点 20K 以上却还没压缩＝推算错了（例如 `[1m]` 视窗没算到）：先退回不含实际压缩纪录的推算，还不够就用 1M 视窗（照样套百分比）重算；改到还没进门槛的点时提醒阶段归零，不会一路提醒到底；修正后的点记在状态里（只套在同一个模型上），下一次压缩（自动或手动）后恢复照推算。记过的进度档被删了（任务结案）就暂停提醒、Stop 也不挡；写了新进度档、旧档又出现、又多用 10K、或压缩后就恢复，下一个任务照样会被提醒写交接档。设定直接指定 `compactAt` 时不自我修正。
+  - 剩 80K（软门槛）：等到「一步完成」（Agent 回报、git commit 成功、写进度档或总表、任务打勾、回合结束）提醒写一次完整交接档；之后每一步提醒只更新「现况」「下一步」两段（刚更新过就不提醒）。剩 40K（硬门槛）：不等一步完成也提醒，至少隔 10K。回合结束时本轮动过手、交接档却没更新，挡下一次请 Claude 先更新。
+  - 检查本身不进 context：没到门槛什么都不输出（每次工具呼叫约 40 毫秒）。工具输出也算进用量，图片与 base64 每张只算约 1.6K。
+  - 压缩那一刻，PreCompact hook 用脚本在交接档补一段「交接后变动（自动记录）」：交接档最后一次更新之后的 commit（所有分支）、还没 commit 的变动、改过的档、跑过的指令、派出的 agent、使用者最后一则讯息。只读 git（`log`、`--no-optional-locks status`），不改任何东西；git 读不到时照实写「读不到」，不写「无」。这一段有结尾标记，只换这一段，进度档其余内容、总帐、换行符号原样保留，先写暂存档再改名。同时告诉压缩摘要要保留什么。
+  - 压缩后开场 hook 指名交接档，请 Claude 用 git 确认压缩前那一步做到哪再接着做；使用者打 `/clear` 后，开场 hook 列出最近 24 小时别的对话留下的交接档。
+  - 门槛可在设定档的 `autoHandoff` 改（`softRemaining`、`hardRemaining`、`hardEvery`、`compactAt`、`enabled`）。每个对话的交接状态记在使用者层级 `~/.claude/engineering-discipline/handoff/sessions/<session_id>.json`（7 天没动自动清掉），不在专案里建资料夹。
+  - 看不到的视窗来源（`--autocompact` 旗标、受管设定、被放大的视窗）算不到，算错时多半是偏早提醒。
+- **检查时机**：交接手动（skill）；自动交接由 PostToolUse／Stop hook（`context-watch.js`）提醒；压缩前后由 PreCompact、SessionStart hook 处理。
 
 ### 五、回答与决策
 
@@ -87,14 +94,17 @@ engineering-discipline-plugin/
 ├── README.md
 └── plugins/engineering-discipline/
     ├── .claude-plugin/plugin.json
-    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent) / Stop / PreCompact
+    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent) / PostToolUse / Stop / PreCompact
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
     │   ├── session-start.js             开场注入规则文字（≤60 行）
     │   ├── edit-gate.js                 动手前闸门
     │   ├── agent-brief-gate.js          派工闸门
     │   ├── stop-gate.js                 收工闸门
-    │   ├── precompact.js                压缩前：告诉摘要要保留什么
+    │   ├── precompact.js                压缩前：交接档补自动记录、告诉摘要要保留什么
+    │   ├── context-watch.js             自动交接：快到压缩点时提醒更新交接档（PostToolUse、Stop）
+    │   ├── handoff-lib.js               自动交接共用：用量、压缩点、每个对话的交接状态、自动记录
+    │   ├── test-handoff.js              自动交接测试（node --test）
     │   └── review-stats.js              检视试行效果用的统计（手动执行）
     ├── output-styles/concise-plain.md   回覆风格「精简白话」
     └── skills/

@@ -10,6 +10,7 @@
  *   2. ~/.claude/engineering-discipline.json                       （使用者层级）
  *   3. <专案>/.claude/engineering-discipline.config.json            （专案层级，会进 git）
  *   4. <专案>/.claude/engineering-discipline.config.local.json      （专案层级，本机覆盖；存在才读）
+ * autoHandoff 物件逐栏覆盖（enabled 取布林、其余取非负整数；其他型别忽略）。
  */
 
 "use strict";
@@ -33,6 +34,14 @@ const DEFAULT_CONFIG = {
   // 哪些路径算「正式程式码」（相对专案根的路径前缀，例 "src/"）。
   // 有填：只有这些路径底下的档算；没填：专案内、副档名是程式码的档都算
   codePaths: [],
+  // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
+  autoHandoff: {
+    enabled: true,
+    softRemaining: 80000, // 剩这么多时进入自动交接（第一次写完整交接档）
+    hardRemaining: 40000, // 剩这么多时不等「一步完成」也提醒
+    hardEvery: 10000, // 过硬门槛后，非段落的提醒至少隔这么多 tokens
+    compactAt: 0, // 直接指定压缩点（tokens）；0＝自动推算
+  },
 };
 
 // 修改类 brief：命中其一即视为「要动 code」
@@ -108,6 +117,15 @@ function mergeLayer(base, layer) {
   for (const k of ["modifyKeywords", "readOnlyKeywords", "claimKeywords", "readOnlyAgentTypes", "codePaths"]) {
     out[k] = base[k].concat(asStringArray(layer[k]));
   }
+  const ah = layer.autoHandoff;
+  if (ah && typeof ah === "object" && !Array.isArray(ah)) {
+    const merged = Object.assign({}, base.autoHandoff);
+    if (typeof ah.enabled === "boolean") merged.enabled = ah.enabled;
+    for (const k of ["softRemaining", "hardRemaining", "hardEvery", "compactAt"]) {
+      if (Number.isInteger(ah[k]) && ah[k] >= 0) merged[k] = ah[k];
+    }
+    out.autoHandoff = merged;
+  }
   return out;
 }
 
@@ -119,7 +137,7 @@ function loadConfig(root) {
     path.join(root, ".claude", "engineering-discipline.config.json"),
     path.join(root, ".claude", "engineering-discipline.config.local.json"),
   ];
-  let cfg = Object.assign({}, DEFAULT_CONFIG);
+  let cfg = Object.assign({}, DEFAULT_CONFIG, { autoHandoff: Object.assign({}, DEFAULT_CONFIG.autoHandoff) });
   for (const p of layers) cfg = mergeLayer(cfg, readJsonSafe(p));
   return cfg;
 }
@@ -324,7 +342,8 @@ function readTail(file, maxBytes) {
 
 /**
  * 读「本轮」：从对话纪录尾端往回扫到最后一则真正的用户输入。
- * 回传 { found, userText, assistant }：assistant 是本轮主对话每笔 assistant 纪录的 content 阵列（照时间顺序）。
+ * 回传 { found, userText, userAt, assistant }：assistant 是本轮主对话每笔 assistant 纪录的 content 阵列（照时间顺序）；
+ * userAt 是那则用户输入的时间（毫秒，纪录没有时间就是 0）。
  * 只读尾端（1MB → 8MB → 64MB），都找不到起点就回 found: false（呼叫端一律放行）。
  * 只看 type user／assistant；其他纪录（api-request-blob 等）会重播旧内容，忽略。
  */
@@ -350,13 +369,14 @@ function readTurn(transcriptPath) {
         return {
           found: true,
           userText: textOfContent(rec.message && rec.message.content),
+          userAt: Date.parse(rec.timestamp) || 0,
           assistant: assistant.reverse(),
         };
       }
     }
     if (complete) break;
   }
-  return { found: false, userText: "", assistant: [] };
+  return { found: false, userText: "", userAt: 0, assistant: [] };
 }
 
 /**
@@ -418,6 +438,7 @@ module.exports = {
   textOfContent,
   isRealUserInput,
   agentDef,
+  readTail,
   readTurn,
   readStdinJson,
   emit,

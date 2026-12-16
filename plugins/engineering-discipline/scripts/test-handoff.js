@@ -1,0 +1,900 @@
+/**
+ * test-handoff.js — 自动交接（context-watch.js、precompact.js、session-start.js 的 compact／clear、handoff-lib.js）测试
+ * 跑法：node --test scripts/test-handoff.js
+ * 每个测试用暂存的专案资料夹（git repo）与暂存 HOME，不碰真的设定档。
+ */
+
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawnSync } = require("child_process");
+
+const SCRIPTS = __dirname;
+// 跑测试的环境可能自己设了这些（例如 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE），一律清掉，需要的测试自己设
+for (const k of ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_DISABLE_1M_CONTEXT", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "CLAUDE_CODE_REMOTE"]) delete process.env[k];
+const MODEL = "claude-opus-5-5"; // 原生 1M → 视窗 400K → 压缩点 367K；软门槛 287K、硬门槛 327K
+
+function sandbox() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ed-handoff-"));
+  const root = path.join(dir, "proj");
+  const home = path.join(dir, "home");
+  fs.mkdirSync(path.join(root, ".claude", "state"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  const g = (...a) => spawnSync("git", a, { cwd: root, encoding: "utf8" });
+  g("init", "-q");
+  g("config", "user.email", "t@t");
+  g("config", "user.name", "t");
+  fs.writeFileSync(path.join(root, "a.txt"), "a\n");
+  g("add", ".");
+  g("commit", "-qm", "init");
+  const transcript = path.join(dir, "t.jsonl");
+  fs.writeFileSync(transcript, "");
+  return { dir, root, home, transcript, git: g };
+}
+
+function env(sb, extra) {
+  const e = Object.assign({}, process.env, { HOME: sb.home, USERPROFILE: sb.home, CLAUDE_PROJECT_DIR: sb.root }, extra || {});
+  delete e.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  delete e.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+  delete e.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
+  delete e.CLAUDE_CODE_REMOTE;
+  return Object.assign(e, extra || {});
+}
+
+function iso(msAgo) {
+  return new Date(Date.now() - (msAgo || 0)).toISOString();
+}
+
+function addUser(sb, text, msAgo) {
+  fs.appendFileSync(sb.transcript, JSON.stringify({ type: "user", timestamp: iso(msAgo), message: { role: "user", content: text } }) + "\n");
+}
+
+function addAssistant(sb, tokens, content, msAgo, model) {
+  const rec = {
+    type: "assistant",
+    timestamp: iso(msAgo),
+    message: {
+      model: model || MODEL,
+      usage: { input_tokens: 10, cache_creation_input_tokens: 1000, cache_read_input_tokens: tokens - 1010, output_tokens: 50 },
+      content: content || [{ type: "text", text: "ok" }],
+    },
+  };
+  fs.appendFileSync(sb.transcript, JSON.stringify(rec) + "\n");
+}
+
+function run(script, sb, input, extraEnv) {
+  const r = spawnSync("node", [path.join(SCRIPTS, script)], {
+    input: JSON.stringify(Object.assign({ session_id: "s1", transcript_path: sb.transcript, cwd: sb.root }, input)),
+    env: env(sb, extraEnv),
+    encoding: "utf8",
+    timeout: 20000,
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const out = r.stdout.trim();
+  if (!out) return null;
+  try {
+    return JSON.parse(out);
+  } catch (_) {
+    return out;
+  }
+}
+
+function post(sb, tool_name, tool_input, extra) {
+  return run("context-watch.js", sb, Object.assign({ hook_event_name: "PostToolUse", tool_name, tool_input, tool_response: { ok: true } }, extra || {}));
+}
+
+function ctx(out) {
+  return out && out.hookSpecificOutput ? out.hookSpecificOutput.additionalContext : "";
+}
+
+function hdir(sb) {
+  return path.join(sb.home, ".claude", "engineering-discipline", "handoff");
+}
+
+function state(sb, sid) {
+  const f = path.join(hdir(sb), "sessions", (sid || "s1") + ".json");
+  return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+}
+
+function writeProgress(sb, name, body) {
+  const f = path.join(sb.root, ".claude", "state", name || "task.md");
+  fs.writeFileSync(f, body || "# task\n## 現況\n- x\n## 下一步\n1. y\n## 總帳\n- 帳1\n");
+  return f;
+}
+
+// ---------- 压缩点 ----------
+
+test("compactPoint：模型预设、环境变数、settings、上限、设定、上次实际压缩", () => {
+  const sb = sandbox();
+  const prev = { HOME: process.env.HOME, W: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, D: process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT };
+  process.env.HOME = sb.home;
+  delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  delete process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+  delete require.cache[require.resolve("./handoff-lib")];
+  const H = require("./handoff-lib");
+  const lib = require("./lib");
+  const cfg = lib.DEFAULT_CONFIG;
+  try {
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 367000);
+    assert.strictEqual(H.compactPoint("claude-fable-5-2", sb.root, cfg).at, 367000);
+    assert.strictEqual(H.compactPoint("claude-sonnet-5", sb.root, cfg).at, 367000);
+    assert.strictEqual(H.compactPoint("claude-sonnet-4-6", sb.root, cfg).at, 167000);
+    assert.strictEqual(H.compactPoint("claude-opus-4-6", sb.root, cfg).at, 167000);
+    assert.strictEqual(H.compactPoint("claude-sonnet-4-6[1m]", sb.root, cfg).at, 967000);
+    assert.strictEqual(H.compactPoint("some-gateway-alias", sb.root, cfg).at, 167000);
+    process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT = "1";
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 167000);
+    delete process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+    // settings：使用者层级 modelSettings；专案 local 覆盖
+    fs.writeFileSync(path.join(sb.home, ".claude", "settings.json"), JSON.stringify({ modelSettings: { "claude-opus-5-5": { autoCompactWindow: 500000 } } }));
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 467000);
+    fs.writeFileSync(path.join(sb.root, ".claude", "settings.local.json"), JSON.stringify({ autoCompactWindow: 300000 }));
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 267000);
+    // 超过模型上限 → 截到上限
+    fs.writeFileSync(path.join(sb.root, ".claude", "settings.local.json"), JSON.stringify({ autoCompactWindow: 900000 }));
+    assert.strictEqual(H.compactPoint("claude-sonnet-4-6", sb.root, cfg).at, 167000);
+    // 太小的值不算
+    // 低于 100K 拉到 100K（官方下限）
+    fs.writeFileSync(path.join(sb.root, ".claude", "settings.local.json"), JSON.stringify({ autoCompactWindow: 50000 }));
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 67000);
+    // 环境变数优先于 settings
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "200000";
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 167000);
+    delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    // 设定 compactAt 最优先
+    const c2 = Object.assign({}, cfg, { autoHandoff: Object.assign({}, cfg.autoHandoff, { compactAt: 250000 }) });
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, c2).at, 250000);
+    // 上次实际压缩比推算早 → 用实际的
+    fs.unlinkSync(path.join(sb.root, ".claude", "settings.local.json"));
+    fs.unlinkSync(path.join(sb.home, ".claude", "settings.json"));
+    H.recordObserved(sb.root, { model: "claude-opus-5-5", tokens: 300000, at: Date.now() }, Date.now(), 400000);
+    const cp = H.compactPoint("claude-opus-5-5", sb.root, cfg);
+    assert.strictEqual(cp.at, 300000);
+    assert.strictEqual(cp.source, "上次實際壓縮");
+    assert.strictEqual(cp.estimate, 367000);
+    // 别的视窗记下的不套用
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "500000";
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 467000);
+    delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    // 离谱地早（< 0.6×推算）不用
+    H.recordObserved(sb.root, { model: "claude-sonnet-5", tokens: 150000, at: Date.now() }, Date.now(), 400000);
+    assert.strictEqual(H.compactPoint("claude-sonnet-5", sb.root, cfg).at, 367000);
+    // 闲置压缩不记
+    H.recordObserved(sb.root, { model: "claude-haiku-5-5", tokens: 300000, at: Date.now() - 3600000 }, Date.now(), 400000);
+    assert.strictEqual(H.compactPoint("claude-haiku-5-5", sb.root, cfg).at, 367000);
+  } finally {
+    process.env.HOME = prev.HOME;
+    if (prev.W !== undefined) process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = prev.W;
+    if (prev.D !== undefined) process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT = prev.D;
+  }
+});
+
+test("loadConfig：autoHandoff 逐栏覆盖，坏值忽略", () => {
+  const sb = sandbox();
+  const lib = require("./lib");
+  fs.writeFileSync(
+    path.join(sb.root, ".claude", "engineering-discipline.config.json"),
+    JSON.stringify({ autoHandoff: { softRemaining: 100000, hardRemaining: "x", enabled: false } })
+  );
+  const cfg = lib.loadConfig(sb.root);
+  assert.strictEqual(cfg.autoHandoff.softRemaining, 100000);
+  assert.strictEqual(cfg.autoHandoff.hardRemaining, 40000);
+  assert.strictEqual(cfg.autoHandoff.enabled, false);
+  assert.strictEqual(lib.DEFAULT_CONFIG.autoHandoff.softRemaining, 80000, "预设值不能被改到");
+});
+
+test("isHandoffPath：.claude/state 第一层的 md，排除 todo／away／ledger-stats 与子资料夹", () => {
+  const H = require("./handoff-lib");
+  assert.ok(H.isHandoffPath("/p/.claude/state/yakuru-current.md"));
+  assert.ok(H.isHandoffPath("C:\\Work\\p\\.claude\\state\\gpu.md"));
+  assert.ok(!H.isHandoffPath("/p/.claude/state/todo.md"));
+  assert.ok(!H.isHandoffPath("/p/.claude/state/away.md"));
+  assert.ok(!H.isHandoffPath("/p/.claude/state/sub/x.md"));
+  assert.ok(!H.isHandoffPath("/p/.claude/state/x.json"));
+  assert.ok(!H.isHandoffPath("/p/docs/x.md"));
+});
+
+// ---------- PostToolUse ----------
+
+test("没到软门槛：不输出，也不建状态档", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 100000);
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null);
+  assert.strictEqual(state(sb), null);
+});
+
+test("过软门槛：非段落不提醒，到段落提醒一次完整交接", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  assert.strictEqual(post(sb, "Bash", { command: "ls" }), null);
+  const out = post(sb, "Agent", { description: "x", prompt: "y" });
+  assert.match(ctx(out), /進入自動交接/);
+  assert.match(ctx(out), /約剩 77K/);
+  assert.strictEqual(state(sb).phase, 1);
+  // 再一个非段落：不提醒
+  assert.strictEqual(post(sb, "Read", { file_path: "/x" }), null);
+});
+
+test("背景派工、失败的 commit 不算段落；成功的 commit、任务打勾算", () => {
+  const cw = require("./context-watch");
+  assert.ok(!cw.isBoundary("Agent", { run_in_background: true }, {}));
+  assert.ok(cw.isBoundary("Agent", {}, {}));
+  assert.ok(!cw.isBoundary("Bash", { command: "git commit -m x" }, "Error: exit 1"));
+  assert.ok(cw.isBoundary("Bash", { command: "git add -A && git commit -m x" }, { stdout: "" }));
+  assert.ok(cw.isBoundary("Bash", { command: "git -C ../wt commit -m x" }, { stdout: "" }));
+  assert.ok(!cw.isBoundary("Bash", { command: "git log --grep commit" }, { stdout: "" }));
+  assert.ok(cw.isBoundary("TaskUpdate", { status: "completed" }, {}));
+  assert.ok(!cw.isBoundary("TaskUpdate", { status: "in_progress" }, {}));
+  assert.ok(cw.isBoundary("Write", { file_path: "/p/.claude/overview.md" }, {}));
+});
+
+test("之后：写交接档后马上 commit 不提醒；又做了几步才到段落就提醒只更新两段", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  post(sb, "Agent", { description: "x", prompt: "y" }); // 完整交接提醒
+  const f = writeProgress(sb);
+  assert.strictEqual(post(sb, "Write", { file_path: f, content: "..." }), null);
+  assert.strictEqual(state(sb).path, f);
+  assert.strictEqual(post(sb, "Bash", { command: "git commit -am x" }), null, "刚更新过就不提醒");
+  post(sb, "Read", { file_path: "/a" });
+  post(sb, "Bash", { command: "npm test" });
+  const out = post(sb, "Agent", { description: "x", prompt: "y" });
+  assert.match(ctx(out), /用 Edit 更新交接檔/);
+  assert.ok(ctx(out).includes(f));
+});
+
+test("第一次到门槛时正好是平常的进度档更新：照样提醒写一次完整交接", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const f = writeProgress(sb);
+  assert.match(ctx(post(sb, "Edit", { file_path: f, old_string: "a", new_string: "b" })), /進入自動交接/);
+  assert.strictEqual(state(sb).phase, 1);
+  assert.strictEqual(state(sb).path, f);
+  assert.strictEqual(post(sb, "Write", { file_path: f, content: "..." }), null, "写完整交接档本身不再提醒");
+});
+
+test("硬门槛：不等段落也提醒，但至少隔 10K", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 330000);
+  const first = post(sb, "Read", { file_path: "/a" });
+  assert.match(ctx(first), /進入自動交接/, "硬门槛第一次：完整交接");
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  addAssistant(sb, 335000);
+  assert.strictEqual(post(sb, "Read", { file_path: "/b" }), null, "离上次更新不到 10K");
+  addAssistant(sb, 341000);
+  assert.match(ctx(post(sb, "Read", { file_path: "/c" })), /更新交接檔/);
+  addAssistant(sb, 345000);
+  assert.strictEqual(post(sb, "Read", { file_path: "/d" }), null, "离上次提醒不到 10K");
+});
+
+test("大的工具输出也算进用量", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 250000);
+  const big = { stdout: "const a = b;\n".repeat(11000) }; // 约 50K tokens
+  const out = post(sb, "Agent", { description: "x", prompt: "y" }, { tool_response: big });
+  assert.match(ctx(out), /進入自動交接/);
+});
+
+test("子代理内的工具呼叫、关掉的设定：不管", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 300000);
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }, { agent_id: "a1" }), null);
+  fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ autoHandoff: { enabled: false } }));
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null);
+});
+
+// ---------- Stop ----------
+
+function stop(sb, extra) {
+  return run("context-watch.js", sb, Object.assign({ hook_event_name: "Stop", stop_hook_active: false }, extra || {}));
+}
+
+test("Stop：本轮动过手、交接档没更新 → 挡一次；stop_hook_active 放行", () => {
+  const sb = sandbox();
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 300000, [{ type: "tool_use", name: "Bash", input: { command: "npm test" } }], 30000);
+  const out = stop(sb);
+  assert.strictEqual(out.decision, "block");
+  assert.match(out.reason, /照「自動交接」/);
+  assert.match(out.reason, /結束這一輪之前/);
+  assert.strictEqual(stop(sb, { stop_hook_active: true }), null);
+});
+
+test("Stop：纯问答、没到门槛、本轮刚更新过 → 不挡", () => {
+  const sb = sandbox();
+  addUser(sb, "問題", 60000);
+  addAssistant(sb, 300000, [{ type: "text", text: "答案" }], 30000);
+  assert.strictEqual(stop(sb), null, "纯问答");
+
+  const sb2 = sandbox();
+  addUser(sb2, "做事", 60000);
+  addAssistant(sb2, 200000, [{ type: "tool_use", name: "Bash", input: { command: "x" } }], 30000);
+  assert.strictEqual(stop(sb2), null, "没到门槛");
+
+  const sb3 = sandbox();
+  addUser(sb3, "做事", 60000);
+  addAssistant(sb3, 300000, [{ type: "tool_use", name: "Bash", input: { command: "x" } }], 30000);
+  const f = writeProgress(sb3);
+  post(sb3, "Write", { file_path: f, content: "..." }); // 本轮写了交接档（进入自动交接）
+  assert.strictEqual(stop(sb3), null, "本轮刚更新过");
+});
+
+// ---------- PreCompact ----------
+
+test("precompact：交接档插入自动记录（总帐前）、再跑一次整段换掉；状态归零；输出带路径", () => {
+  const sb = sandbox();
+  addUser(sb, "幫我修 A", 120000);
+  addAssistant(sb, 300000, [{ type: "text", text: "ok" }], 110000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  // 交接档写完之后做的事
+  const later = 1000;
+  fs.writeFileSync(path.join(sb.root, "b.txt"), "b\n");
+  sb.git("add", "b.txt");
+  sb.git("commit", "-qm", "加 b 功能");
+  fs.writeFileSync(path.join(sb.root, "a.txt"), "changed\n");
+  addAssistant(sb, 330000, [
+    { type: "tool_use", name: "Edit", input: { file_path: path.join(sb.root, "a.txt") } },
+    { type: "tool_use", name: "Bash", input: { command: "npm test -- --grep A" } },
+    { type: "tool_use", name: "Agent", input: { description: "審查 A 的修改", prompt: "..." } },
+  ], -later);
+
+  const out = run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.ok(typeof out === "string");
+  assert.ok(out.includes(f), "摘要指示带交接档路径");
+  const text = fs.readFileSync(f, "utf8");
+  assert.match(text, /## 交接後變動（自動記錄/);
+  assert.match(text, /加 b 功能/);
+  assert.match(text, /M a\.txt/);
+  assert.match(text, /npm test -- --grep A/);
+  assert.match(text, /審查 A 的修改/);
+  assert.ok(text.indexOf("交接後變動") < text.indexOf("## 總帳"), "插在总帐前面");
+  assert.match(text, /- 帳1/, "总帐照留");
+  assert.strictEqual(state(sb).phase, 0);
+  assert.strictEqual(state(sb).path, f, "路径保留给压缩后用");
+
+  run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  const text2 = fs.readFileSync(f, "utf8");
+  assert.strictEqual(text2.split("## 交接後變動").length - 1, 1, "只有一段");
+  assert.match(text2, /- 帳1/);
+  // 实际压缩点记下来了
+  assert.match(text2, /<!-- \/交接後變動（自動記錄） -->/);
+  assert.ok(!fs.existsSync(path.join(sb.root, ".claude", "state", ".handoff")), "不在专案里建资料夹");
+  const obs = JSON.parse(fs.readFileSync(path.join(hdir(sb), "observed.json"), "utf8"));
+  assert.strictEqual(obs[MODEL + "@400000"], 330000);
+});
+
+test("precompact：没有交接档时，自动记录附在摘要指示里；手动压缩不记实际压缩点", () => {
+  const sb = sandbox();
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Bash", input: { command: "make build" } }], 30000);
+  const out = run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "manual" });
+  assert.match(out, /自動記錄/);
+  assert.match(out, /make build/);
+  assert.ok(!fs.existsSync(path.join(hdir(sb), "observed.json")));
+});
+
+test("upsertAutoRecord：没有总帐就接在最后", () => {
+  const H = require("./handoff-lib");
+  const out = H.upsertAutoRecord("# t\n## 現況\n- a\n", "## 交接後變動（自動記錄，x）\n- r");
+  assert.match(out, /## 現況\n- a\n\n## 交接後變動/);
+});
+
+// ---------- SessionStart ----------
+
+function sessionCtx(sb, input) {
+  const out = run("session-start.js", sb, Object.assign({ hook_event_name: "SessionStart" }, input));
+  return out.hookSpecificOutput.additionalContext;
+}
+
+test("session-start：压缩后指名交接档；/clear 后列出别的对话的交接档", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+
+  const c = sessionCtx(sb, { source: "compact", session_id: "s1" });
+  assert.ok(c.includes("交接檔：" + f));
+  assert.match(c, /用 git status／git log／測試確認/);
+
+  const other = sessionCtx(sb, { source: "compact", session_id: "s9" });
+  assert.match(other, /先重讀本任務的進度檔/, "没有纪录的对话用原本的提示");
+
+  const cl = sessionCtx(sb, { source: "clear", session_id: "s2" });
+  assert.ok(cl.includes("/clear 之前的對話留有交接檔：" + f));
+  const own = sessionCtx(sb, { source: "clear", session_id: "s1" });
+  assert.ok(!own.includes("/clear 之前"), "自己的不算");
+  const start = sessionCtx(sb, { source: "startup", session_id: "s3" });
+  assert.ok(!start.includes("/clear 之前"));
+});
+
+// ---------- 审查后补的情况 ----------
+
+test("图片、base64 每张只算约 1.6K，文字照字数", () => {
+  const cw = require("./context-watch");
+  const png = "iVBORw0KGgo" + "A".repeat(800000);
+  assert.ok(cw.responseTokens({ type: "image", source: { type: "base64", data: png } }) <= 2000);
+  assert.ok(cw.responseTokens([{ type: "text", text: "hi" }, { type: "image", source: { type: "base64", data: png } }]) <= 2000);
+  assert.ok(cw.responseTokens({ base64: png }) <= 2000, "不认得的栏位里的长串 base64 也当图");
+  assert.ok(cw.responseTokens({ stdout: "word ".repeat(30000) }) > 40000, "一般文字照算");
+  assert.ok(cw.responseTokens({ stdout: "function(a){return a.b(c)};".repeat(5000) }) > 40000, "压缩过的 JS（没有空白）照算");
+});
+
+test("截图不会让用量暴增、提早进入自动交接", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 150000);
+  const shot = { type: "image", source: { type: "base64", data: "A".repeat(600000) } };
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }, { tool_response: [shot] }), null);
+});
+
+test("视窗值：k／M 后缀、100～1000 当千、低于 100K 拉到 100K", () => {
+  const H = require("./handoff-lib");
+  assert.strictEqual(H.validWindow("400k"), 400000);
+  assert.strictEqual(H.validWindow("1M"), 1000000);
+  assert.strictEqual(H.validWindow("200"), 100000, "不带单位＝tokens，拉到 100K");
+  assert.strictEqual(H.validWindow("50000"), 100000);
+  assert.strictEqual(H.validWindow(250000), 250000);
+  assert.strictEqual(H.validWindow("abc"), 0);
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const out = run("context-watch.js", sb, { hook_event_name: "PostToolUse", tool_name: "Agent", tool_input: {}, tool_response: {} }, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500k" });
+  assert.strictEqual(out, null, "500k 视窗 → 压缩点 467K，290K 还很远");
+});
+
+test("新模型的正规式：Haiku 5.5 起、Opus 4.7 起含 4-10", () => {
+  const H = require("./handoff-lib");
+  const max = (m) => H.modelDefaults(m).max;
+  assert.strictEqual(max("claude-haiku-5-5"), 1000000);
+  assert.strictEqual(max("claude-haiku-5"), 200000);
+  assert.strictEqual(max("claude-haiku-4-5-20251001"), 200000);
+  assert.strictEqual(max("claude-opus-4-10"), 1000000);
+  assert.strictEqual(max("claude-opus-4-6"), 200000);
+  assert.strictEqual(max("claude-sonnet-4-5-20250929"), 200000);
+});
+
+test("开场拿到的模型名带 [1m]：用 1M 视窗；百分比覆盖取较早的点", () => {
+  const sb = sandbox();
+  run("session-start.js", sb, { hook_event_name: "SessionStart", source: "startup", model: "claude-sonnet-4-5[1m]" });
+  assert.strictEqual(state(sb).model, "claude-sonnet-4-5[1m]");
+  addUser(sb, "做事");
+  addAssistant(sb, 300000, null, 0, "claude-sonnet-4-5-20250929");
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null, "1M 视窗，300K 不提醒");
+  const out = run("context-watch.js", sb, { hook_event_name: "PostToolUse", tool_name: "Agent", tool_input: {}, tool_response: {} }, { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "35" });
+  assert.match(ctx(out), /進入自動交接/, "1M×35%＝350K，300K 剩 50K");
+});
+
+test("推算错了（用量已超过推算压缩点）：改用 1M、阶段归零，不再一路提醒", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 100000, null, 0, "claude-sonnet-4-5-20250929"); // 推算 167K → 软门槛 87K
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/);
+  addAssistant(sb, 200000, null, 0, "claude-sonnet-4-5-20250929"); // 超过 167K＋20K 还没压缩
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null);
+  assert.strictEqual(state(sb).raised, true);
+  assert.strictEqual(state(sb).phase, 0);
+  addAssistant(sb, 300000, null, 0, "claude-sonnet-4-5-20250929");
+  for (let i = 0; i < 3; i++) assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null);
+  addUser(sb, "再做");
+  addAssistant(sb, 300000, [{ type: "tool_use", name: "Bash", input: { command: "x" } }], 0, "claude-sonnet-4-5-20250929");
+  assert.strictEqual(stop(sb), null, "Stop 也不挡");
+});
+
+test("context 变小（压缩前 hook 没跑到）：阶段归零，之后从软门槛重新算", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 330000);
+  post(sb, "Agent", { description: "x", prompt: "y" });
+  assert.strictEqual(state(sb).phase, 1);
+  addAssistant(sb, 320000);
+  post(sb, "Read", { file_path: "/z" });
+  assert.strictEqual(state(sb).phase, 1, "小幅波动不算变小");
+  addAssistant(sb, 60000);
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).phase, 0);
+  addAssistant(sb, 330000);
+  assert.match(ctx(post(sb, "Read", { file_path: "/b" })), /進入自動交接/, "硬门槛重新提醒，不被旧基准压住");
+});
+
+test("upsertAutoRecord：保留 CRLF、空行与程式码区块；认得总账各种写法；总帐后新加的列不会被删", () => {
+  const H = require("./handoff-lib");
+  const rec = "## 交接後變動（自動記錄，x）\n- r1";
+  const crlf = "# t\r\n## 現況\r\n\r\n\r\n- a\r\n```\r\nx\r\n\r\n\r\ny\r\n```\r\n### 总账\r\n| a |\r\n";
+  const o1 = H.upsertAutoRecord(crlf, rec);
+  assert.ok(!/[^\r]\n/.test(o1), "全部还是 CRLF");
+  assert.ok(o1.includes("x\r\n\r\n\r\ny"), "程式码区块里的空行原样");
+  assert.ok(o1.includes("\r\n\r\n\r\n- a"), "现况里的空行原样");
+  assert.ok(o1.indexOf("交接後變動") < o1.indexOf("### 总账"));
+  // 记录在档尾、之后又在档尾加了总帐列：再换一次也不会删到
+  const noLedger = "# t\n## 現況\n- a\n";
+  const o2 = H.upsertAutoRecord(noLedger, rec) + "| 新加的總帳列 |\n";
+  const o3 = H.upsertAutoRecord(o2, "## 交接後變動（自動記錄，y）\n- r2");
+  assert.ok(o3.includes("| 新加的總帳列 |"));
+  assert.ok(o3.includes("- r2") && !o3.includes("- r1"));
+  assert.strictEqual(o3.split("## 交接後變動").length - 1, 1);
+});
+
+test("git 读不到时写「讀不到」，不写「無」", () => {
+  const H = require("./handoff-lib");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ed-nogit-"));
+  const rec = H.buildAutoRecord("", Date.now() - 1000, dir, Date.now());
+  assert.match(rec, /讀不到：git 失敗/);
+  assert.ok(!/### commit（所有分支）\n- 無/.test(rec));
+});
+
+test("关掉自动交接：precompact 不动交接档、不附自动记录", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  const before = fs.readFileSync(f, "utf8");
+  fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ autoHandoff: { enabled: false } }));
+  const out = run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.strictEqual(fs.readFileSync(f, "utf8"), before);
+  assert.ok(!/自動記錄/.test(out));
+});
+
+test("/clear：同一个档只列一次；别的专案的不列", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  run("context-watch.js", sb, { session_id: "s7", hook_event_name: "PostToolUse", tool_name: "Write", tool_input: { file_path: f }, tool_response: {} });
+  const cl = sessionCtx(sb, { source: "clear", session_id: "s2" });
+  assert.ok(cl.includes("/clear 之前的對話留有交接檔：" + f), "两个对话同一个档 → 只列一份");
+  const other = sandbox();
+  other.home = sb.home;
+  const c2 = sessionCtx(other, { source: "clear", session_id: "s3" });
+  assert.ok(!c2.includes("/clear 之前"), "别的专案");
+});
+
+test("git commit 的判断：带引号的 -C 路径算，commit-tree 不算", () => {
+  const cw = require("./context-watch");
+  assert.ok(cw.isBoundary("Bash", { command: 'git -C "C:\\My Repo" commit -m x' }, {}));
+  assert.ok(!cw.isBoundary("Bash", { command: "git commit-tree abc" }, {}));
+});
+
+// ---------- 第二轮审查后补的情况 ----------
+
+test("正常压缩前的最后一步（真实用量没超过压缩点）不会触发「推算错了」；真的压缩后照常提醒", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 360000);
+  const big = { stdout: "const a = b;\n".repeat(3000) }; // 约 13K，估计超过 367K
+  post(sb, "Bash", { command: "cat x" }, { tool_response: big });
+  assert.ok(!state(sb).raised, "真实用量 360K 没超过 367K＋20K");
+  run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  addAssistant(sb, 60000);
+  post(sb, "Read", { file_path: "/a" });
+  addAssistant(sb, 300000);
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/);
+});
+
+test("推算错过的标记在真的自动压缩后清掉；设定 compactAt 时不自我修正", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 200000, null, 0, "claude-sonnet-4-5-20250929");
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).raised, true);
+  run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.strictEqual(state(sb).raised, false);
+
+  const H = require("./handoff-lib");
+  const cp = { at: 250000, estimate: 250000, fixed: true };
+  assert.strictEqual(H.sanityCheck(cp, 900000), cp);
+  const cp2 = { at: 300000, estimate: 367000, window: 400000 };
+  assert.strictEqual(H.sanityCheck(cp2, 330000).at, 367000, "先退回不含实际压缩纪录的推算");
+  assert.strictEqual(H.sanityCheck(cp2, 400000).at, 967000);
+});
+
+test("硬门槛里读大档：工具输出的估计不会让阶段误归零", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 300000);
+  post(sb, "Agent", { description: "x", prompt: "y" }); // 完整交接提醒
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "x".repeat(15000) }, { tool_response: { originalFile: "y".repeat(60000), structuredPatch: [] } });
+  addAssistant(sb, 302000);
+  post(sb, "Read", { file_path: "/big" }, { tool_response: { file: { content: "word ".repeat(15000) } } });
+  addAssistant(sb, 321000);
+  post(sb, "Read", { file_path: "/c" });
+  assert.strictEqual(state(sb).phase, 1);
+  const out = post(sb, "Bash", { command: "git commit -am x" });
+  assert.ok(!/進入自動交接/.test(ctx(out)), "不会再要求整份重写");
+});
+
+test("Edit／Write 的回应只算一点点", () => {
+  const cw = require("./context-watch");
+  assert.ok(cw.responseTokens({ originalFile: "x ".repeat(100000) }, "Write") < 1000);
+  assert.ok(cw.responseTokens({ originalFile: "x ".repeat(100000) }, "Read") > 50000);
+  assert.ok(cw.responseTokens({ stdout: "x".repeat(30000) }) > 9000, "只有一种字元的长串不当图");
+});
+
+test("中途换了模型：开场的 [1m] 不套到别的模型；别名照系列套", () => {
+  const H = require("./handoff-lib");
+  assert.strictEqual(H.applyHint("claude-haiku-4-5-20251001", "claude-sonnet-4-5[1m]"), "claude-haiku-4-5-20251001");
+  assert.strictEqual(H.applyHint("claude-sonnet-4-5-20250929", "claude-sonnet-4-5[1m]"), "claude-sonnet-4-5-20250929[1m]");
+  assert.strictEqual(H.applyHint("claude-sonnet-4-5-20250929", "sonnet[1m]"), "claude-sonnet-4-5-20250929[1m]");
+  assert.strictEqual(H.applyHint("claude-haiku-4-5-20251001", "sonnet[1m]"), "claude-haiku-4-5-20251001");
+  assert.strictEqual(H.applyHint("claude-opus-5-5", "claude-opus-5-5"), "claude-opus-5-5");
+});
+
+test("还没写过交接档时，到段落照样提醒（不会被「刚更新过」挡掉）", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  post(sb, "Agent", { description: "x", prompt: "y" }); // 完整交接提醒，Claude 没照做
+  assert.match(ctx(post(sb, "TodoWrite", { todos: [] })), /進入自動交接/);
+});
+
+test("旧版没有结尾标记的一段：不会吞掉 ### 總帳；多段、落单的结尾标记都整理成一段", () => {
+  const H = require("./handoff-lib");
+  const legacy = "# t\n## 現況\n- a\n## 交接後變動（自動記錄，舊）\nold\n### commit（所有分支）\n- c\n### 總帳\n- row\n";
+  const o = H.upsertAutoRecord(legacy, "## 交接後變動（自動記錄，新）\n- n");
+  assert.ok(o.includes("### 總帳\n- row"));
+  assert.ok(!o.includes("old") && !o.includes("- c\n"));
+  const multi = "# t\n## 交接後變動（自動記錄，1）\n- 1\n" + H.AUTO_END + "\n## 現況\n- a\n## 交接後變動（自動記錄，2）\n- 2\n" + H.AUTO_END + "\n" + H.AUTO_END + "\n## 總帳\n- r\n";
+  const o2 = H.upsertAutoRecord(multi, "## 交接後變動（自動記錄，3）\n- 3");
+  assert.strictEqual(o2.split("## 交接後變動").length - 1, 1);
+  assert.strictEqual(o2.split(H.AUTO_END).length - 1, 1);
+  assert.ok(o2.includes("## 現況\n- a") && o2.includes("## 總帳\n- r") && o2.includes("- 3"));
+  assert.ok(o2.indexOf("- 3") < o2.indexOf("## 現況"), "放在第一段原本的位置");
+});
+
+test("writeFileAtomic：连结档写到真实档、保留权限", { skip: process.platform === "win32" }, () => {
+  const H = require("./handoff-lib");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ed-atomic-"));
+  const real = path.join(dir, "real.md");
+  fs.writeFileSync(real, "a");
+  fs.chmodSync(real, 0o640);
+  const link = path.join(dir, "link.md");
+  fs.symlinkSync(real, link);
+  H.writeFileAtomic(link, "b");
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.strictEqual(fs.readFileSync(real, "utf8"), "b");
+  assert.strictEqual(fs.statSync(real).mode & 0o777, 0o640);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ["link.md", "real.md"]);
+});
+
+test("git commit：--git-dir 空格写法也算", () => {
+  const cw = require("./context-watch");
+  assert.ok(cw.isBoundary("Bash", { command: "git --git-dir .git commit -m x" }, {}));
+});
+
+// ---------- 第三轮审查后补的情况 ----------
+
+function withEnv(vars, fn) {
+  const old = {};
+  for (const k of Object.keys(vars)) {
+    old[k] = process.env[k];
+    if (vars[k] === undefined) delete process.env[k];
+    else process.env[k] = vars[k];
+  }
+  try {
+    return fn();
+  } finally {
+    for (const k of Object.keys(old)) {
+      if (old[k] === undefined) delete process.env[k];
+      else process.env[k] = old[k];
+    }
+  }
+}
+
+test("modelSettings：claude-opus-5 不会套到 claude-opus-5-5；只差日期后缀才算", () => {
+  const sb = sandbox();
+  const H = require("./handoff-lib");
+  const cfg = require("./lib").DEFAULT_CONFIG;
+  withEnv({ HOME: sb.home }, () => {
+    fs.writeFileSync(path.join(sb.home, ".claude", "settings.json"), JSON.stringify({ modelSettings: { "claude-opus-5": { autoCompactWindow: 1000000 }, "claude-opus-4-5": { autoCompactWindow: 300000 } } }));
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 367000);
+    assert.strictEqual(H.compactPoint("claude-opus-5", sb.root, cfg).at, 967000);
+    assert.strictEqual(H.compactPoint("claude-opus-4-5-20251101", sb.root, cfg).at, 200000 - 33000, "日期后缀照套，但截到模型上限 200K");
+  });
+});
+
+test("百分比覆盖：原生 1M 模型在本机视窗变 1M；云端维持 400K；退到 1M 时照样套百分比", () => {
+  const sb = sandbox();
+  const H = require("./handoff-lib");
+  const cfg = require("./lib").DEFAULT_CONFIG;
+  withEnv({ HOME: sb.home, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" }, () => {
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 800000);
+    withEnv({ CLAUDE_CODE_REMOTE: "true" }, () => {
+      assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 320000);
+      const cp = H.compactPoint("claude-opus-5-5", sb.root, cfg);
+      assert.strictEqual(H.sanityCheck(cp, 400000, sb.root, cfg).at, 800000, "1M×80%");
+    });
+    assert.strictEqual(H.compactPoint("claude-sonnet-4-5-20250929", sb.root, cfg).at, 160000, "不是原生 1M：200K×80%");
+  });
+  withEnv({ HOME: sb.home, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200" }, () => {
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 67000, "环境变数 200＝200 tokens → 100K 下限");
+  });
+});
+
+test("修正过的点记在状态里沿用；手动压缩后也清掉，照推算重新提醒", () => {
+  const sb = sandbox();
+  const prevHome = process.env.HOME;
+  process.env.HOME = sb.home;
+  try {
+    require("./handoff-lib").recordObserved(sb.root, { model: MODEL, tokens: 300000, at: Date.now() }, Date.now(), 400000);
+  } finally {
+    process.env.HOME = prevHome;
+  }
+  addUser(sb, "做事");
+  addAssistant(sb, 330000); // 超过 300K＋20K → 退回推算 367K
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).raised, true);
+  assert.strictEqual(state(sb).raisedAt, 367000, "退回推算，不是一路跳到 1M");
+  run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "manual" });
+  assert.strictEqual(state(sb).raised, false);
+  addAssistant(sb, 60000);
+  post(sb, "Read", { file_path: "/b" });
+  addAssistant(sb, 250000);
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null, "记错的 300K 已经删掉，照推算 367K，250K 还没到");
+  addAssistant(sb, 290000);
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/, "照推算 367K，剩 77K");
+});
+
+test("修正过推算的对话压缩时，不记实际压缩点", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 200000, null, 0, "claude-sonnet-4-5-20250929");
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).raised, true);
+  addAssistant(sb, 900000, null, 0, "claude-sonnet-4-5-20250929");
+  run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  const f = path.join(hdir(sb), "observed.json");
+  assert.ok(!fs.existsSync(f) || !Object.keys(JSON.parse(fs.readFileSync(f, "utf8"))).length);
+});
+
+test("没有结尾标记的一段遇到空行就结束，后面的笔记与表格不动", () => {
+  const H = require("./handoff-lib");
+  const legacy = "# t\n## 交接後變動（自動記錄，舊）\n### 用戶最後一則訊息\n> q\n\n補充：重要的使用者筆記\n| 層 | 根因 |\n";
+  const o = H.upsertAutoRecord(legacy, "## 交接後變動（自動記錄，新）\n- n");
+  assert.ok(o.includes("補充：重要的使用者筆記\n| 層 | 根因 |\n"));
+  assert.ok(!o.includes("> q"));
+  assert.ok(o.endsWith("\n"));
+});
+
+test("交接档不是 UTF-8：不改写，记录附在摘要指示里", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 290000);
+  const f = path.join(sb.root, ".claude", "state", "u16.md");
+  const buf = Buffer.from("\ufeff# t\n## 現況\n", "utf16le");
+  fs.writeFileSync(f, buf);
+  post(sb, "Write", { file_path: f, content: "..." });
+  const out = run("precompact.js", sb, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.ok(fs.readFileSync(f).equals(buf), "原档一个 byte 都没变");
+  assert.match(out, /不是 UTF-8/);
+});
+
+// ---------- 第四轮审查后补的情况 ----------
+
+test("modelSettings 写 \"auto\"：用模型预设，不往下读顶层 autoCompactWindow", () => {
+  const sb = sandbox();
+  const H = require("./handoff-lib");
+  const cfg = require("./lib").DEFAULT_CONFIG;
+  withEnv({ HOME: sb.home }, () => {
+    fs.writeFileSync(
+      path.join(sb.home, ".claude", "settings.json"),
+      JSON.stringify({ autoCompactWindow: 1000000, modelSettings: { "claude-opus-5-5": { autoCompactWindow: "auto" } } })
+    );
+    assert.strictEqual(H.compactPoint("claude-opus-5-5", sb.root, cfg).at, 367000);
+    assert.strictEqual(H.compactPoint("claude-fable-5-2", sb.root, cfg).at, 967000, "别的模型照顶层");
+  });
+});
+
+test("进度档被删（任务结案）：不再要求更新、Stop 不挡；写新的进度档后恢复", () => {
+  const sb = sandbox();
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 290000, [{ type: "tool_use", name: "Bash", input: { command: "x" } }], 30000);
+  post(sb, "Agent", { description: "x", prompt: "y" });
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  fs.unlinkSync(f); // 结案删掉
+  for (let i = 0; i < 3; i++) post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null);
+  assert.strictEqual(state(sb).closed, true);
+  assert.strictEqual(stop(sb), null);
+  const g = writeProgress(sb, "next.md");
+  assert.match(ctx(post(sb, "Write", { file_path: g, content: "..." })), /進入自動交接/, "新任务的进度档：重新从完整交接开始");
+  assert.strictEqual(state(sb).closed, false);
+});
+
+test("结案暂停会过期：下一个任务还没写进度档，多用 10K 后照样提醒；压缩后也恢复；旧档回来就恢复", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 300000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  fs.unlinkSync(f);
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).closed, true);
+  addAssistant(sb, 305000);
+  assert.strictEqual(post(sb, "Agent", { description: "x", prompt: "y" }), null, "还在暂停");
+  addAssistant(sb, 311000);
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/, "多用 10K 后恢复，下一个任务要写交接档");
+  assert.strictEqual(state(sb).closed, false);
+
+  const sb2 = sandbox();
+  addUser(sb2, "做事");
+  addAssistant(sb2, 300000);
+  const f2 = writeProgress(sb2);
+  post(sb2, "Write", { file_path: f2, content: "..." });
+  fs.unlinkSync(f2);
+  post(sb2, "Read", { file_path: "/a" });
+  run("precompact.js", sb2, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.strictEqual(state(sb2).closed, false, "压缩后恢复");
+
+  const sb3 = sandbox();
+  addUser(sb3, "做事");
+  addAssistant(sb3, 300000);
+  const f3 = writeProgress(sb3);
+  post(sb3, "Write", { file_path: f3, content: "..." });
+  fs.unlinkSync(f3);
+  post(sb3, "Read", { file_path: "/a" });
+  writeProgress(sb3); // 旧档回来（stash pop、改名回来）
+  post(sb3, "Read", { file_path: "/b" });
+  assert.strictEqual(state(sb3).closed, false);
+  assert.strictEqual(state(sb3).path, f3);
+});
+
+test("记错的实际压缩点：被证明太早就删掉，之后不再提早提醒", () => {
+  const sb = sandbox();
+  withEnv({ HOME: sb.home }, () => require("./handoff-lib").recordObserved(sb.root, { model: MODEL, tokens: 300000, at: Date.now() }, Date.now(), 400000));
+  addUser(sb, "做事");
+  addAssistant(sb, 330000);
+  post(sb, "Read", { file_path: "/a" });
+  const obs = JSON.parse(fs.readFileSync(path.join(hdir(sb), "observed.json"), "utf8"));
+  assert.ok(!((MODEL + "@400000") in obs));
+});
+
+test("修正过的点只套在同一个模型：中途换模型照新模型算", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 200000, null, 0, "claude-sonnet-4-5-20250929"); // 推算 167K → 修正到 1M
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).raisedModel, "claude-sonnet-4-5-20250929");
+  addAssistant(sb, 300000, null, 0, "claude-opus-5-5"); // 换成 367K 的模型
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/);
+});
+
+test("结案暂停：context 变小（压缩前 hook 没存到）也结束；压缩时已删的进度档不再记着", () => {
+  const sb = sandbox();
+  addUser(sb, "做事");
+  addAssistant(sb, 300000);
+  const f = writeProgress(sb);
+  post(sb, "Write", { file_path: f, content: "..." });
+  fs.unlinkSync(f);
+  post(sb, "Read", { file_path: "/a" });
+  assert.strictEqual(state(sb).closed, true);
+  addAssistant(sb, 60000);
+  post(sb, "Read", { file_path: "/b" });
+  addAssistant(sb, 290000);
+  assert.match(ctx(post(sb, "Agent", { description: "x", prompt: "y" })), /進入自動交接/);
+
+  const sb2 = sandbox();
+  addUser(sb2, "做事");
+  addAssistant(sb2, 200000);
+  const f2 = writeProgress(sb2);
+  post(sb2, "Write", { file_path: f2, content: "..." });
+  fs.unlinkSync(f2);
+  run("precompact.js", sb2, { hook_event_name: "PreCompact", trigger: "auto" });
+  assert.strictEqual(state(sb2).path, "");
+});

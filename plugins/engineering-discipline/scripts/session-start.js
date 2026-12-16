@@ -2,7 +2,8 @@
  * session-start.js — SessionStart hook
  *
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」（含进度档格式）、「纠正变检查」、「派 agent：分工、小改分级与选模型」与「回答与决策」（≤60 行）。
- * 从 stdin 读 source：压缩后（source=compact）多附一段「先重读进度档」。
+ * 从 stdin 读 source：压缩后（source=compact）多附一段「先重读交接档」（有自动交接纪录就指名档案）；
+ * /clear 后（source=clear）列出最近 24 小时别的对话留下的交接档（有才附）。
  * 专案档：看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；读 .claude/overview.md（总表，有就附在最后，
  * 超过 8 KB 截断；对话开在 worktree 时用 git rev-parse --git-common-dir 找回主资料夹那一份）。另外读使用者层级 ~/.claude/settings.json（只读不写），
  * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
@@ -18,7 +19,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { readStdinJson, emit } = require("./lib");
+const { readStdinJson, emit, projectRoot } = require("./lib");
+const H = require("./handoff-lib");
 
 const LINES = [
   "[engineering-discipline] 動手前先畫機制（五個問題）",
@@ -175,9 +177,69 @@ function overviewBlock() {
 const COMPACT_NOTICE =
   "[engineering-discipline] 剛壓縮過對話：先重讀本任務的進度檔（壓縮摘要裡有路徑；不在場模式另讀 .claude/state/away.md），確認現況再接著做；不要因為壓縮就停下來問用戶。";
 
+const CLEAR_WITHIN_MS = 24 * 3600 * 1000;
+
+// 压缩后：这个对话有交接档就指名（context-watch.js 记的路径）
+function compactNotice(input) {
+  let file = "";
+  try {
+    const st = H.loadState(projectRoot(), input && input.session_id);
+    if (st.path && fs.existsSync(st.path)) file = st.path;
+  } catch (_) {}
+  if (!file) return COMPACT_NOTICE;
+  return (
+    `[engineering-discipline] 剛壓縮過對話。交接檔：${file}（檔內可能有「交接後變動（自動記錄）」一段，是壓縮前由腳本照 git 與對話紀錄補的）。` +
+    "照 /engineering-discipline:handoff 的「接續」：只讀這份交接檔（加上壓縮摘要），用 git status／git log／測試確認壓縮前正在做的那一步實際做到哪，" +
+    "然後直接接著做；不要因為壓縮就停下來問用戶，也不要把做過的步驟重做一次。" +
+    (awayActive() ? "不在場模式進行中，另讀 .claude/state/away.md。" : "")
+  );
+}
+
+// /clear 后：别的对话最近留下的交接档
+function clearNotice(input) {
+  let list = [];
+  try {
+    list = H.recentHandoffs(projectRoot(), input && input.session_id, Date.now(), CLEAR_WITHIN_MS).slice(0, 3);
+  } catch (_) {}
+  if (!list.length) return "";
+  if (list.length === 1) {
+    return (
+      `[engineering-discipline] /clear 之前的對話留有交接檔：${list[0].path}（${H.fmtTime(list[0].at)} 更新）。` +
+      "用戶這則訊息是要接著做（說「接續」「繼續」，或沒有指定別的事）就照 /engineering-discipline:handoff 的「接續」讀它；用戶要做別的事就忽略這段。"
+    );
+  }
+  const lines = list.map((x) => `- ${x.path}（${H.fmtTime(x.at)} 更新）`);
+  return (
+    "[engineering-discipline] /clear 之前，最近 24 小時有這幾份交接檔：\n" +
+    lines.join("\n") +
+    "\n用戶這則訊息是要接著做、又沒說哪一份，就列出來問一句；指定了就照 /engineering-discipline:handoff 的「接續」讀那一份；要做別的事就忽略這段。"
+  );
+}
+
+// 记下开场拿到的模型名（可能带 [1m]，对话纪录里的不会带），推算自动压缩点用
+function rememberModel(input) {
+  if (!input || !input.session_id || typeof input.model !== "string" || !input.model) return;
+  const root = projectRoot();
+  const st = H.loadState(root, input.session_id);
+  if (st.model === input.model) return;
+  st.model = input.model;
+  H.saveState(root, input.session_id, st, Date.now());
+}
+
 function main(input) {
+  try {
+    rememberModel(input);
+  } catch (_) {}
   let context = LINES.join("\n");
-  if (input && input.source === "compact") context += "\n\n" + COMPACT_NOTICE;
+  const source = input && input.source;
+  let notice = "";
+  try {
+    if (source === "compact") notice = compactNotice(input);
+    else if (source === "clear") notice = clearNotice(input);
+  } catch (_) {
+    notice = source === "compact" ? COMPACT_NOTICE : "";
+  }
+  if (notice) context += "\n\n" + notice;
   let away = false;
   try {
     away = awayActive();
@@ -193,7 +255,7 @@ function main(input) {
   } catch (_) {
     // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
     context = LINES.join("\n");
-    if (input && input.source === "compact") context += "\n\n" + COMPACT_NOTICE;
+    if (notice) context += "\n\n" + notice;
   }
   try {
     const ov = overviewBlock();
