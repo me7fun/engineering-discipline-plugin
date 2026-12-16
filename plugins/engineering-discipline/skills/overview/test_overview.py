@@ -114,6 +114,12 @@ class PageTest(unittest.TestCase):
         self.assertIn("P2-T1", page)
         self.assertIn('name="claude:search"', page)
 
+    def test_title_links_to_report(self):
+        data, _ = overview.parse(EXAMPLE)
+        page = overview.render(data)
+        self.assertIn('<a class="title" href="https://claude.ai/artifact/example-p2">加入公會</a>', page)
+        self.assertNotIn('<a class="title" href', page.split('id="p3"')[1].split("</li>")[0], "沒有報告的項目標題不是連結")
+
     def test_javascript_link_not_linked(self):
         t = EXAMPLE.replace("| X4 | 換登入頁背景 | 排隊 | — | — |", "| X4 | 換登入頁背景 | 排隊 | — | [x](javascript:alert(1)) |")
         data, _ = overview.parse(t)

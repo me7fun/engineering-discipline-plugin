@@ -16,6 +16,8 @@
 #    }
 #
 # 2) 發佈前檢查：只用標準函式庫，不需要 Pillow。
+#    專案有總表（.claude/overview.md，從目前目錄或 CLAUDE_PROJECT_DIR 找，worktree 找主資料夾那一份）、而且總表頁面已發佈時，
+#    另外檢查頁首有「← 總表」連結、網址和總表的「頁面」相同（尾巴的 / 不計）。總表還沒發佈只印一行提示，不算警告。
 #    用法：python build.py --check <report.html>
 #    有任何警告 → 逐條印出（哪一段、哪一件、問題、實際值 vs 上限），exit code 1；全過 → 印「檢查通過」，exit 0。
 #
@@ -493,7 +495,53 @@ def check(path):
             ctx = body[max(0, m.start() - 10): m.end() + 10]
             warn("全文", f"「{w}」", f"出現修改過程字眼：…{ctx}…（只寫現況）")
 
+    # 有總表的專案：報告頁首要有「← 總表」連到總表頁面（overview skill 第 5 節）
+    # 總表頁面還沒發佈（頁面：未發佈）就不檢查，只提示一行：網址還不存在，報告加不了連結
+    ov = find_overview()
+    page = overview_page(ov) if ov else ""
+    if ov and not page:
+        print("提示：總表頁面還沒發佈，發佈後在報告頁首補「← 總表」連結。", file=sys.stderr)
+    elif page:
+        norm = lambda u: u.strip().rstrip("/")
+        header = root.find(lambda n: n.tag == "header")
+        links = header.find_all(lambda n: n.tag == "a" and "總表" in n.text()) if header else []
+        if not links:
+            warn("header", "頁首", "專案有總表（" + ov + "），頁首第一行要放 <a class=\"jump\" href=\"" + page + "\">← 總表</a>")
+        elif all(norm(l.attrs.get("href", "")) != norm(page) for l in links):
+            warn("header", "頁首", "「← 總表」連結和總表頁首的「頁面」網址不同：" + page)
     return warns
+
+
+def find_overview():
+    """總表（.claude/overview.md）在主 checkout：先看 CLAUDE_PROJECT_DIR／目前目錄，再從 git common dir 推回主資料夾。找不到回 None。"""
+    import subprocess
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    direct = os.path.join(root, ".claude", "overview.md")
+    if os.path.isfile(direct):
+        return direct
+    try:
+        r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=root, capture_output=True, text=True, timeout=3)
+    except Exception:
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    common = os.path.abspath(os.path.join(root, r.stdout.strip()))
+    if os.path.basename(common) != ".git":
+        return None
+    main = os.path.join(os.path.dirname(common), ".claude", "overview.md")
+    return main if os.path.isfile(main) else None
+
+
+def overview_page(ov):
+    """總表頁首「- 頁面：」的網址；未發佈或讀不到回空字串"""
+    try:
+        for line in open(ov, encoding="utf-8-sig"):
+            m = re.match(r"\s*-\s*頁面[：:]\s*(https?://\S+)", line)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return ""
 
 
 def run_check(path):

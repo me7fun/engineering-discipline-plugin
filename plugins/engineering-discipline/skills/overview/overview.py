@@ -182,9 +182,13 @@ def _rows(rows, empty):
             chips = "".join(f'<span class="chip">{html.escape(r["id"])}-{html.escape(w.strip())}</span>' for w in r["wait"].split(","))
             wait = f'<p class="wait">等你：{chips}</p>'
         detail = "" if r["detail"] in ("", "—", "-") else f'<p class="detail">{_cell(r["detail"])}</p>'
+        # 有報告的項目：標題本身就是連到報告的連結（細節欄第一個文字是「報告」的連結）
+        report = next((m.group(2) for m in LINK_RE.finditer(r["detail"]) if m.group(1).strip() == "報告"), "")
+        name = html.escape(r["name"])
+        title = f'<a class="title" href="{html.escape(report)}">{name}</a>' if report else name
         out.append(
             f'<li id="{html.escape(r["id"].lower())}"><span class="k">{html.escape(r["id"])}</span><div>'
-            f'<p class="head"><b>{html.escape(r["name"])}</b><span class="st {STATE_CLASS.get(r["status"], "hold")}">{html.escape(r["status"])}</span></p>'
+            f'<p class="head"><b>{title}</b><span class="st {STATE_CLASS.get(r["status"], "hold")}">{html.escape(r["status"])}</span></p>'
             f"{wait}{detail}</div></li>"
         )
     out.append("</ul>")
@@ -211,6 +215,7 @@ section{margin-top:28px}.card{background:var(--surface);border:1px solid var(--l
 .st.hold{background:var(--surface-2);color:var(--hold)}.st.wait,.st.stuck{background:var(--first-bg);color:var(--first)}
 .wait{font-size:13px;color:var(--ink-2);margin-top:2px}.chip{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;font-size:12px;font-weight:700;background:var(--decide-bg);color:var(--decide)}
 .detail{font-size:13.5px;color:var(--ink-2);margin-top:2px;overflow-wrap:anywhere}a{color:var(--accent-ink)}
+a.title{color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}a.title:hover{color:var(--accent-ink)}
 .empty{color:var(--ink-2);padding:10px 0;font-size:14px}footer{margin-top:36px;font-size:12.5px;color:var(--muted)}
 @media (max-width:560px){h1{font-size:22px}.rows>li{grid-template-columns:38px 1fr}}
 """

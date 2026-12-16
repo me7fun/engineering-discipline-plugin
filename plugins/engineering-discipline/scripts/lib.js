@@ -34,6 +34,8 @@ const DEFAULT_CONFIG = {
   // 哪些路径算「正式程式码」（相对专案根的路径前缀，例 "src/"）。
   // 有填：只有这些路径底下的档算；没填：专案内、副档名是程式码的档都算
   codePaths: [],
+  // 总表同步提醒（overview-sync.js）：这一轮改了进度档、总表却没动时提醒一次；false＝关掉
+  overviewSync: true,
   // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
   autoHandoff: {
     enabled: true,
@@ -117,6 +119,7 @@ function mergeLayer(base, layer) {
   for (const k of ["modifyKeywords", "readOnlyKeywords", "claimKeywords", "readOnlyAgentTypes", "codePaths"]) {
     out[k] = base[k].concat(asStringArray(layer[k]));
   }
+  if (typeof layer.overviewSync === "boolean") out.overviewSync = layer.overviewSync;
   const ah = layer.autoHandoff;
   if (ah && typeof ah === "object" && !Array.isArray(ah)) {
     const merged = Object.assign({}, base.autoHandoff);
@@ -423,7 +426,29 @@ function readStdinJson() {
   });
 }
 
+/**
+ * 总表（.claude/overview.md）永远在主 checkout：先看对话目录，找不到再从 git common dir 推回主资料夹（worktree 里开的对话）。
+ * 找不到回 null。
+ */
+function findOverview() {
+  const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const direct = path.join(root, ".claude", "overview.md");
+  if (fs.existsSync(direct)) return direct;
+  const r = require("child_process").spawnSync("git", ["rev-parse", "--git-common-dir"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 2000,
+    windowsHide: true,
+  });
+  if (r.status !== 0 || !r.stdout) return null;
+  const common = path.resolve(root, r.stdout.trim());
+  if (path.basename(common) !== ".git") return null; // bare repo 等：不猜
+  const main = path.join(path.dirname(common), ".claude", "overview.md");
+  return fs.existsSync(main) ? main : null;
+}
+
 module.exports = {
+  findOverview,
   TAG,
   DEFAULT_CONFIG,
   projectRoot,

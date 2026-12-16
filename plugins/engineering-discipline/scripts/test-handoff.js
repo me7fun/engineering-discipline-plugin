@@ -898,3 +898,124 @@ test("结案暂停：context 变小（压缩前 hook 没存到）也结束；压
   run("precompact.js", sb2, { hook_event_name: "PreCompact", trigger: "auto" });
   assert.strictEqual(state(sb2).path, "");
 });
+
+// ---------- 总表同步（overview-sync.js） ----------
+
+function sync(sb, extra) {
+  return run("overview-sync.js", sb, Object.assign({ hook_event_name: "Stop", stop_hook_active: false }, extra || {}));
+}
+
+function writeOverview(sb, progressName, oldMs) {
+  const f = path.join(sb.root, ".claude", "overview.md");
+  fs.writeFileSync(
+    f,
+    "# 總表：測試\n- 狀態：進行中\n\n## 工項\n| 編號 | 工項 | 狀態 | 等你 | 細節 |\n|---|---|---|---|---|\n" +
+      `| P1 | 甲 | 排隊 | — | — |\n| P2 | 乙 | 進行中 | — | 進度檔 .claude/state/${progressName} |\n`
+  );
+  const t = (Date.now() - (oldMs || 3600000)) / 1000;
+  fs.utimesSync(f, t, t);
+  return f;
+}
+
+test("总表同步：这一轮改了进度档、总表没动 → 挡一次，指出是哪一行；30 分钟内不再挡", () => {
+  const sb = sandbox();
+  writeOverview(sb, "task.md");
+  const f = path.join(sb.root, ".claude", "state", "task.md");
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Edit", input: { file_path: f } }], 30000);
+  const out = sync(sb);
+  assert.strictEqual(out.decision, "block");
+  assert.match(out.reason, /總表 P2 那一行/);
+  assert.match(out.reason, /照原本要說的話結束這一輪/);
+  assert.strictEqual(sync(sb), null, "30 分钟内不再挡");
+  assert.strictEqual(sync(sb, { stop_hook_active: true }), null);
+});
+
+test("总表同步：本轮已经动过总表、没做事、没有总表、关掉设定 → 不挡", () => {
+  const sb = sandbox();
+  const ov = writeOverview(sb, "task.md");
+  const f = path.join(sb.root, ".claude", "state", "task.md");
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Edit", input: { file_path: f } }, { type: "tool_use", name: "Edit", input: { file_path: ov } }], 30000);
+  assert.strictEqual(sync(sb), null, "本轮已经改过总表");
+
+  const sb1 = sandbox();
+  const ov1 = writeOverview(sb1, "task.md");
+  addUser(sb1, "做事", 60000);
+  addAssistant(sb1, 100000, [{ type: "tool_use", name: "Edit", input: { file_path: path.join(sb1.root, ".claude", "state", "task.md") } }], 30000);
+  fs.utimesSync(ov1, Date.now() / 1000, Date.now() / 1000); // 别的对话刚改过总表
+  assert.strictEqual(sync(sb1).decision, "block", "别的对话改过总表，不代表这一行更新了");
+
+  const sb2 = sandbox();
+  writeOverview(sb2, "task.md");
+  addUser(sb2, "問題", 60000);
+  addAssistant(sb2, 100000, [{ type: "tool_use", name: "Read", input: { file_path: "/x" } }], 30000);
+  assert.strictEqual(sync(sb2), null, "没改进度档也没 commit");
+
+  const sb3 = sandbox();
+  addUser(sb3, "做事", 60000);
+  addAssistant(sb3, 100000, [{ type: "tool_use", name: "Bash", input: { command: "git commit -m x" } }], 30000);
+  assert.strictEqual(sync(sb3), null, "没有总表");
+
+  const sb4 = sandbox();
+  writeOverview(sb4, "task.md");
+  fs.writeFileSync(path.join(sb4.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ overviewSync: false }));
+  addUser(sb4, "做事", 60000);
+  addAssistant(sb4, 100000, [{ type: "tool_use", name: "Bash", input: { command: "git commit -m x" } }], 30000);
+  assert.strictEqual(sync(sb4), null, "设定关掉");
+});
+
+test("总表同步：只有 commit 时用这个对话记下的进度档找那一行；进度档不在总表里就请它补进细节栏", () => {
+  const sb = sandbox();
+  writeOverview(sb, "task.md");
+  const f = writeProgress(sb, "task.md");
+  addUser(sb, "做事", 120000);
+  addAssistant(sb, 100000, [{ type: "text", text: "x" }], 110000);
+  post(sb, "Write", { file_path: f, content: "..." }); // 记下这个对话的进度档
+  addUser(sb, "再做", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Bash", input: { command: "git -C wt commit -am x" } }], 30000);
+  const out = sync(sb);
+  assert.match(out.reason, /這一輪 commit 了/);
+  assert.match(out.reason, /總表 P2 那一行/);
+
+  const sb2 = sandbox();
+  writeOverview(sb2, "task.md");
+  const g = path.join(sb2.root, ".claude", "state", "other.md");
+  addUser(sb2, "做事", 60000);
+  addAssistant(sb2, 100000, [{ type: "tool_use", name: "Write", input: { file_path: g } }], 30000);
+  const r2 = sync(sb2).reason;
+  assert.match(r2, /還沒有任何一行提到 other.md/);
+  assert.match(r2, /不屬於總表任何一項/);
+  assert.ok(r2.includes(path.join(sb2.root, ".claude", "overview.md")), "总表写绝对路径");
+  // 30 分钟后同一个找不到的档不再提醒（调度、跟总表无关的对话）
+  const tf = path.join(sb2.home, ".claude", "engineering-discipline", "overview-sync", "s1.json");
+  const th = JSON.parse(fs.readFileSync(tf, "utf8"));
+  th.at = Date.now() - 31 * 60000;
+  fs.writeFileSync(tf, JSON.stringify(th));
+  assert.strictEqual(sync(sb2), null);
+});
+
+test("总表同步：只有 commit、这个对话没写过进度档 → 不挡；不碰自动交接的状态档", () => {
+  const sb = sandbox();
+  writeOverview(sb, "task.md");
+  addUser(sb, "做事", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Bash", input: { command: "git commit -m x" } }], 30000);
+  assert.strictEqual(sync(sb), null);
+
+  const sb2 = sandbox();
+  writeOverview(sb2, "task.md");
+  addUser(sb2, "做事", 60000);
+  addAssistant(sb2, 300000, [{ type: "tool_use", name: "Edit", input: { file_path: path.join(sb2.root, ".claude", "state", "task.md") } }], 30000);
+  const before = state(sb2);
+  sync(sb2);
+  assert.deepStrictEqual(state(sb2), before, "overview-sync 不写 context-watch 的状态档");
+});
+
+test("总表同步：档名要完整比对，ui.md 不会配到 guild-ui.md", () => {
+  const o = require("./overview-sync");
+  const t = "| P1 | a | 排隊 | — | 進度檔 .claude/state/guild-ui.md |\n| P2 | b | 排隊 | — | 進度檔 .claude/state/ui.md |";
+  assert.strictEqual(o.rowFor(t, "/p/.claude/state/ui.md"), "P2");
+  assert.strictEqual(o.rowFor(t, "C:\\p\\.claude\\state\\guild-ui.md"), "P1");
+  assert.strictEqual(o.rowFor(t, "/p/.claude/state/i.md"), "");
+  assert.strictEqual(o.rowFor("| X3 | c | 排隊 | — | 進度檔：ui.md |", "/p/.claude/state/ui.md"), "X3");
+});
