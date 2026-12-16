@@ -2,6 +2,7 @@
  * session-start.js — SessionStart hook
  *
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」（含进度档格式）、「纠正变检查」、「派 agent：分工、小改分级与选模型」与「回答与决策」（≤60 行）。
+ * 从 stdin 读 source：压缩后（source=compact）多附一段「先重读进度档」。
  * 专案档：看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；读 .claude/overview.md（总表，有就附在最后，
  * 超过 8 KB 截断；对话开在 worktree 时用 git rev-parse --git-common-dir 找回主资料夹那一份）。另外读使用者层级 ~/.claude/settings.json（只读不写），
  * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
@@ -17,6 +18,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { readStdinJson, emit } = require("./lib");
 
 const LINES = [
   "[engineering-discipline] 動手前先畫機制（五個問題）",
@@ -170,8 +172,12 @@ function overviewBlock() {
   return `[engineering-discipline] 目前的總表（${file}，正本；規則見 /engineering-discipline:overview）：\n${text.trim()}${note}`;
 }
 
-function main() {
+const COMPACT_NOTICE =
+  "[engineering-discipline] 剛壓縮過對話：先重讀本任務的進度檔（壓縮摘要裡有路徑；不在場模式另讀 .claude/state/away.md），確認現況再接著做；不要因為壓縮就停下來問用戶。";
+
+function main(input) {
   let context = LINES.join("\n");
+  if (input && input.source === "compact") context += "\n\n" + COMPACT_NOTICE;
   let away = false;
   try {
     away = awayActive();
@@ -187,6 +193,7 @@ function main() {
   } catch (_) {
     // 检查本身出意外：退回只输出规则文字，不能让整段纪律消失
     context = LINES.join("\n");
+    if (input && input.source === "compact") context += "\n\n" + COMPACT_NOTICE;
   }
   try {
     const ov = overviewBlock();
@@ -194,18 +201,27 @@ function main() {
   } catch (_) {
     // 读不到总表：照常输出其余内容
   }
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext: context,
-      },
-    })
-  );
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext: context,
+    },
+  });
 }
 
-try {
-  main();
-} catch (_) {
-  process.stdout.write("{}");
-}
+// 读完 stdin（最多等 2 秒）→ 输出 → 等写完就结束；stdin 没被关掉也不会拖到 hook 逾时
+readStdinJson()
+  .catch(() => null)
+  .then((input) => {
+    let out = "{}";
+    try {
+      out = main(input);
+    } catch (_) {
+      out = "{}";
+    }
+    return emit(out);
+  })
+  .then(
+    () => process.exit(0),
+    () => process.exit(0)
+  );
