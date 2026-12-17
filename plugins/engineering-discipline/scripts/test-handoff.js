@@ -1339,3 +1339,71 @@ test("dispatch-watch：:parked 基准那时总表那一行读到空的，之后�
   assert.strictEqual(r.code, 0);
   assert.match(r.out, /完成/);
 });
+
+test("report-check-gate：发布决策报告前跑 build.py --check，没过挡下、过了放行；不是报告、不是 artifact 工具、关掉、没有 python 都放行", () => {
+  const sb = sandbox();
+  const good = fs.readFileSync(path.join(SCRIPTS, "..", "skills", "decision-report", "examples", "progress-decisions.html"), "utf8");
+  const bad = good.replace(/<span>進度<\/span><b>\d+<\/b>/, "<span>進度</span><b>99</b>");
+  assert.notStrictEqual(bad, good);
+  fs.writeFileSync(path.join(sb.root, "good.html"), good);
+  fs.writeFileSync(path.join(sb.root, "bad.html"), bad);
+  fs.writeFileSync(path.join(sb.root, "page.html"), "<!DOCTYPE html><html><body>總表頁面</body></html>");
+  const gate = (tool_name, tool_input, extra) => {
+    const r = spawnSync(process.execPath, [path.join(SCRIPTS, "report-check-gate.js")], {
+      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input, cwd: sb.root }),
+      env: Object.assign(env_(sb), { CLAUDE_PROJECT_DIR: sb.root }, extra || {}),
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    if (!r.stdout.trim()) return "allow";
+    const o = JSON.parse(r.stdout).hookSpecificOutput;
+    assert.strictEqual(o.permissionDecision, "deny");
+    return o.permissionDecisionReason;
+  };
+  // 内容直接放参数
+  assert.strictEqual(gate("mcp__claude-artifacts__publish_version", { content: good, title: "P5" }), "allow");
+  const why = gate("mcp__claude-artifacts__publish_version", { content: bad, slug: "x", base_version: "1" });
+  assert.match(why, /沒照模板/);
+  assert.match(why, /鈕上寫 99/, "附检查结果");
+  // 档案路径（绝对、相对、放在 files 阵列里）
+  assert.match(gate("mcp__claude-artifacts__publish_files", { files: [{ as: "index.html", path: path.join(sb.root, "bad.html") }] }), /鈕上寫 99/);
+  assert.match(gate("Artifact", { action: "publish", path: "bad.html" }), /鈕上寫 99/);
+  assert.strictEqual(gate("Artifact", { action: "publish", path: "good.html" }), "allow");
+  // 不是报告、不是 artifact 工具、只改几个字
+  assert.strictEqual(gate("Artifact", { path: "page.html" }), "allow");
+  assert.strictEqual(gate("Write", { file_path: path.join(sb.root, "bad.html"), content: bad }), "allow");
+  assert.strictEqual(gate("mcp__claude-artifacts__edit_version", { edits: [{ old_text: "<b>2</b>", new_text: "<b>99</b>" }] }), "allow");
+  // 读、列、artifact 里的路径（as）都不是本机发布：放行
+  fs.writeFileSync(path.join(sb.root, "index.html"), bad);
+  assert.strictEqual(gate("mcp__claude-artifacts__read_file", { slug: "x", path: "index.html" }), "allow");
+  assert.strictEqual(gate("mcp__claude-artifacts__list_files", { slug: "x", path: "index.html" }), "allow");
+  assert.strictEqual(gate("Artifact", { action: "read", path: "index.html" }), "allow");
+  assert.strictEqual(gate("mcp__claude-artifacts__publish_files", { files: [{ as: "index.html", path: path.join(sb.root, "page.html") }] }), "allow");
+  // Artifact 的 root 与 edits
+  const scratch = path.join(sb.dir, "scratch");
+  fs.mkdirSync(scratch);
+  fs.writeFileSync(path.join(scratch, "r.html"), bad);
+  fs.writeFileSync(path.join(sb.root, "r.html"), good);
+  assert.match(gate("Artifact", { file_path: "r.html", root: scratch }), /鈕上寫 99/, "相对 root 找档");
+  const fix = [{ old_str: "<span>進度</span><b>99</b>", new_str: "<span>進度</span><b>2</b>" }];
+  assert.strictEqual(gate("Artifact", { file_path: "r.html", root: scratch, edits: fix }), "allow", "edits 修好的放行");
+  const breakIt = [{ old_str: "<span>進度</span><b>2</b>", new_str: "<span>進度</span><b>99</b>" }];
+  const viaEdits = gate("Artifact", { file_path: "good.html", edits: breakIt });
+  assert.match(viaEdits, /鈕上寫 99/, "edits 改坏的挡下");
+  assert.match(viaEdits, /問題出在這次帶的 edits/);
+  assert.ok(!/ed-report-/.test(viaEdits), "不露出已删的暂存档路径");
+  assert.strictEqual(gate("Artifact", { file_path: "bad.html", edits: [{ old_str: "找不到的字", new_str: "x" }] }), "allow", "套不上就放行");
+  // 没有 python：放行
+  assert.strictEqual(gate("Artifact", { path: "bad.html" }, { PATH: path.join(sb.dir, "nobin") }), "allow");
+  // 只有跑不动 build.py 的 python（例如 Python 2 的 SyntaxError）：放行，不当成报告没过
+  const fakeBin = path.join(sb.dir, "fakepy");
+  fs.mkdirSync(fakeBin);
+  for (const n of ["python3", "python"]) {
+    fs.writeFileSync(path.join(fakeBin, n), '#!/bin/sh\necho \'  File "build.py", line 99\' >&2\necho "SyntaxError: invalid syntax" >&2\nexit 1\n');
+    fs.chmodSync(path.join(fakeBin, n), 0o755);
+  }
+  if (process.platform !== "win32") assert.strictEqual(gate("Artifact", { path: "bad.html" }, { PATH: fakeBin }), "allow");
+  // 设定关掉
+  fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ reportCheck: false }));
+  assert.strictEqual(gate("Artifact", { path: "bad.html" }), "allow");
+});

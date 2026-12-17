@@ -34,6 +34,16 @@
         ]
       },
       {
+        "matcher": ".*[Aa]rtifact.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/report-check-gate.js\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
         "matcher": "AskUserQuestion",
         "hooks": [
           {

@@ -80,7 +80,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
   - 报告、记忆档、规则档只留正确内容，不写修改过程。
   - 要决定的事编 A1／选项 a、b、c，提案编 W1，同一任务只增不重用；每件写白话说明与 2～3 个选项。
   - 累积 4 件以上待决策或使用者要求统整时，用 `/engineering-discipline:decision-report` 出 HTML 报告（3 个分页共 8 段：进度〔现在在做什么、要留意的、各阶段状态〕、要你回覆〔要你动手的、待决策、待同意的提案〕、纪录〔做完的工作、已处理〕；可点的选项框（使用者在报告上点选、Claude 更新报告时读取；预设不定期读，点完回对话说一声，使用者明说才每 30 分钟检查——定期检查每次都带整段对话跑，很贵）、修前修后对比图、主动刷新），附 `build.py`：把截图内嵌成单档 HTML，`--check` 在发布前检查报告（数字对得上、长度上限、状态一致、编号顺序、修改过程字眼）。
-- **检查时机**：开场注入的文字＋skill，没有 hook。
+- **检查时机**：开场注入的文字＋skill；发布报告时 PreToolUse hook（`report-check-gate.js`，matcher 是名称含 artifact 的工具，只看发布：名称含 publish，或动作栏不是读、列、db、留言、edit 之类）从参数里找要发布的 HTML（参数本身是 HTML，或 path／file 栏位里存在的 .html 档；`publish_files` 的 `as` 是 artifact 里的路径，不看；Artifact 工具的 `file_path` 有 `root` 时相对 `root`，带 `edits` 时先套上再查，套不上就放行），有 `data-dr` 标记（决策报告模板才有，总表页面没有）就跑 `build.py --check`，印出警告才挡下并附检查结果；找不到能用的 python（python3／python／py -3，Python 2 或太旧的算不能用）、检查自己当掉或逾时都放行，整个 hook 最多 25 秒；只改几个字的 `edit_version` 拿不到整页，查不到；设定 `reportCheck: false` 关掉。
 
 ### 回覆风格「精简白话」
 
@@ -100,7 +100,7 @@ engineering-discipline-plugin/
 ├── README.md
 └── plugins/engineering-discipline/
     ├── .claude-plugin/plugin.json
-    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion) / PostToolUse / Stop / PreCompact
+    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion、名称含 artifact) / PostToolUse / Stop / PreCompact
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
     │   ├── session-start.js             开场注入规则文字（≤60 行）
@@ -111,6 +111,7 @@ engineering-discipline-plugin/
     │   ├── context-watch.js             自动交接：快到压缩点时提醒更新交接档（PostToolUse、Stop）
     │   ├── overview-sync.js             这一轮改了进度档或 commit、总表没动时提醒同步（Stop）
     │   ├── bg-ask-gate.js               背景对话不准开选择题视窗（PreToolUse AskUserQuestion）
+    │   ├── report-check-gate.js         发布决策报告前自动跑 build.py --check（PreToolUse，名称含 artifact 的工具）
     │   ├── dispatch-watch.js            调度对话盯背景对话的状态，一变就结束（背景执行）
     │   ├── handoff-lib.js               自动交接共用：用量、压缩点、每个对话的交接状态、自动记录
     │   ├── test-handoff.js              自动交接测试（node --test）

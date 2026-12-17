@@ -36,6 +36,7 @@ const DEFAULT_CONFIG = {
   codePaths: [],
   // 总表同步提醒（overview-sync.js）：这一轮改了进度档、总表却没动时提醒一次；false＝关掉
   overviewSync: true,
+  reportCheck: true,
   // 调度（dispatch skill）：同时最多几个背景对话、盯状态的间隔秒数
   dispatch: { maxParallel: 3, pollSeconds: 30 },
   // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
@@ -122,6 +123,7 @@ function mergeLayer(base, layer) {
     out[k] = base[k].concat(asStringArray(layer[k]));
   }
   if (typeof layer.overviewSync === "boolean") out.overviewSync = layer.overviewSync;
+  if (typeof layer.reportCheck === "boolean") out.reportCheck = layer.reportCheck;
   const dp = layer.dispatch;
   if (dp && typeof dp === "object" && !Array.isArray(dp)) {
     const merged = Object.assign({}, base.dispatch);
