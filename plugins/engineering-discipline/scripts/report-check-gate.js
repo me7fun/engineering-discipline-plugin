@@ -105,13 +105,28 @@ function reports(input, cwd) {
       if (edits && key === "file_path") {
         // 发布前先套 edits：检查的是套完的内容；套不上就不查
         text = applyEdits(text, edits);
-        if (text != null && REPORT_RE.test(text)) found.push({ label: file + "（套用這次的 edits 後）", content: text, edits: true });
+        if (text != null && REPORT_RE.test(text)) found.push({ label: file + "（套用這次的 edits 後）", content: text, edits: true, src: file });
         continue;
       }
       if (REPORT_RE.test(text)) found.push({ label: file, file });
     } catch (_) {}
   }
   return found;
+}
+
+/** 带 edits 被挡：说清楚是 edits 的问题，还是本机档本身也没过 */
+function editsNote(own) {
+  const head = "（被擋的發佈沒有動到本機檔案。）";
+  if (!own)
+    return head + "沒能另外檢查本機檔案本身，分不出哪些是 edits 造成的：先把這次 edits 要改的內容用 Edit 改進本機檔、跑 --check 通過，再不帶 edits 發佈。";
+  if (own.ok)
+    return head + "本機檔案本身通過檢查，上面的問題都是這次 edits 造成的：改 edits 再發；或把 edits 改進本機檔、跑 --check 通過後，不帶 edits 發佈。";
+  // 不逐條分哪條是 edits 造成的（警告文字含序号、标题，edits 一动就对不上，容易说错）：只说本机档本身也没过
+  return (
+    head +
+    "本機檔案本身就沒照模板（可能是規則更新後的舊報告），上面列的是套用 edits 後的全部問題。" +
+    "做法：把這次 edits 要改的內容連同上面的問題，一起用 Edit 改進本機檔，跑 --check 通過，再不帶 edits 發佈（不要直接拿掉 edits 重發，那樣這次要改的會不見）。"
+  );
 }
 
 const PYTHONS = process.platform === "win32" ? [["python"], ["py", "-3"], ["python3"]] : [["python3"], ["python"]];
@@ -153,7 +168,8 @@ function decide(data, env) {
     if (lib.loadConfig(lib.projectRoot()).reportCheck === false) return null;
   } catch (_) {}
   const problems = [];
-  let viaEdits = false;
+  let withEdits = false;
+  let plain = false;
   for (const rep of list) {
     let file = rep.file;
     let dir = "";
@@ -177,7 +193,10 @@ function decide(data, env) {
     if (res && !res.ok) {
       const out = dir ? res.out.split(file).join(rep.label) : res.out; // 暂存档已删，路径换回看得懂的名字
       problems.push(`${rep.label}：\n${out.replace(/^/gm, "  ").slice(0, 3000)}`);
-      if (rep.edits) viaEdits = true;
+      if (rep.edits) {
+        withEdits = true;
+        problems.push("  " + editsNote(runCheck(rep.src, cwd, deadline)));
+      } else plain = true;
     }
   }
   if (!problems.length) return null;
@@ -188,10 +207,10 @@ function decide(data, env) {
       permissionDecisionReason:
         `${lib.TAG} 決策報告沒照模板，先不發佈。build.py --check 的結果：\n` +
         problems.join("\n") +
-        "\n照 decision-report skill 修好（版面照 examples/progress-decisions.html），本機跑 `python <decision-report 目錄>/build.py --check <報告檔>` 印出「檢查通過」，再發佈一次。" +
-        (viaEdits
-          ? "\n問題出在這次帶的 edits（被擋的發佈沒有動到本機檔案，本機檔案照樣會通過）：改 edits 再發；或先用 Edit 改檔、跑 --check 通過後，不帶 edits 發佈。"
-          : ""),
+        (plain
+          ? "\n" + (withEdits ? "沒帶 edits 的：" : "") + "照 decision-report skill 修好（版面照 examples/progress-decisions.html），本機跑 `python <decision-report 目錄>/build.py --check <報告檔>` 印出「檢查通過」，再發佈一次。"
+          : "") +
+        (withEdits ? "\n帶 edits 的：照它底下「（被擋的發佈沒有動到本機檔案。）」那段的做法；本機檔通過檢查不代表帶同樣的 edits 會過。" : ""),
     },
   };
 }
@@ -214,4 +233,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { decide, reports, strings, runCheck, isPublish, applyEdits };
+module.exports = { decide, reports, strings, runCheck, isPublish, applyEdits, editsNote };

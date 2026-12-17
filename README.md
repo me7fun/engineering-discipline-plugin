@@ -78,7 +78,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **规则**：
   - 写结论前重读使用者最初的问题；问通则时主词是流程、规则、模板本身，个案只当例子。
   - 报告、记忆档、规则档只留正确内容，不写修改过程。
-  - 要决定的事编 A1／选项 a、b、c，提案编 W1，同一任务只增不重用；每件写白话说明与 2～3 个选项。
+  - 要决定的事编 A1／选项 a、b、c，提案编 W1（编号后标【新页】、【补写】〔加内容〕或【改写】〔改、合并、删〕，补写与改写写明那页已有什么、这次变动什么；`build.py --check` 会查），同一任务只增不重用；每件写白话说明与 2～3 个选项。
   - 累积 4 件以上待决策或使用者要求统整时，用 `/engineering-discipline:decision-report` 出 HTML 报告（3 个分页共 8 段：进度〔现在在做什么、要留意的、各阶段状态〕、要你回覆〔要你动手的、待决策、待同意的提案〕、纪录〔做完的工作、已处理〕；可点的选项框（使用者在报告上点选、Claude 更新报告时读取；预设不定期读，点完回对话说一声，使用者明说才每 30 分钟检查——定期检查每次都带整段对话跑，很贵）、修前修后对比图、主动刷新），附 `build.py`：把截图内嵌成单档 HTML，`--check` 在发布前检查报告（数字对得上、长度上限、状态一致、编号顺序、修改过程字眼）。
 - **检查时机**：开场注入的文字＋skill；发布报告时 PreToolUse hook（`report-check-gate.js`，matcher 是名称含 artifact 的工具，只看发布：名称含 publish，或动作栏不是读、列、db、留言、edit 之类）从参数里找要发布的 HTML（参数本身是 HTML，或 path／file 栏位里存在的 .html 档；`publish_files` 的 `as` 是 artifact 里的路径，不看；Artifact 工具的 `file_path` 有 `root` 时相对 `root`，带 `edits` 时先套上再查，套不上就放行），有 `data-dr` 标记（决策报告模板才有，总表页面没有）就跑 `build.py --check`，印出警告才挡下并附检查结果；找不到能用的 python（python3／python／py -3，Python 2 或太旧的算不能用）、检查自己当掉或逾时都放行，整个 hook 最多 25 秒；只改几个字的 `edit_version` 拿不到整页，查不到；设定 `reportCheck: false` 关掉。
 

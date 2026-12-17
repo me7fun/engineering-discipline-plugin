@@ -1362,6 +1362,7 @@ test("report-check-gate：发布决策报告前跑 build.py --check，没过挡�
   };
   // 内容直接放参数
   assert.strictEqual(gate("mcp__claude-artifacts__publish_version", { content: good, title: "P5" }), "allow");
+  assert.match(gate("mcp__claude-artifacts__publish_version", { content: good.replace("【補寫】", "") }), /標題開頭要標【新頁】/, "提案卡没标新页／补写挡下");
   const why = gate("mcp__claude-artifacts__publish_version", { content: bad, slug: "x", base_version: "1" });
   assert.match(why, /沒照模板/);
   assert.match(why, /鈕上寫 99/, "附检查结果");
@@ -1390,7 +1391,16 @@ test("report-check-gate：发布决策报告前跑 build.py --check，没过挡�
   const breakIt = [{ old_str: "<span>進度</span><b>2</b>", new_str: "<span>進度</span><b>99</b>" }];
   const viaEdits = gate("Artifact", { file_path: "good.html", edits: breakIt });
   assert.match(viaEdits, /鈕上寫 99/, "edits 改坏的挡下");
-  assert.match(viaEdits, /問題出在這次帶的 edits/);
+  assert.match(viaEdits, /都是這次 edits 造成的/);
+  // 本机档本身就没过（旧报告碰到新规则）：不怪 edits
+  const harmless = [{ old_str: "<span>進度</span><b>99</b>", new_str: "<span>進度</span><b>99</b> " }];
+  const own = gate("Artifact", { file_path: "bad.html", edits: harmless });
+  assert.match(own, /本機檔案本身就沒照模板/);
+  assert.match(own, /連同上面的問題/);
+  assert.ok(!/再發佈一次。/.test(own), "带 edits 的不接通用那句");
+  const both = gate("Artifact", { file_path: "bad.html", edits: [{ old_str: "【補寫】", new_str: "" }] });
+  assert.match(both, /標題開頭要標/);
+  assert.match(both, /本機檔案本身就沒照模板/);
   assert.ok(!/ed-report-/.test(viaEdits), "不露出已删的暂存档路径");
   assert.strictEqual(gate("Artifact", { file_path: "bad.html", edits: [{ old_str: "找不到的字", new_str: "x" }] }), "allow", "套不上就放行");
   // 没有 python：放行

@@ -36,6 +36,7 @@
 #   - 「要你回覆」三段的 <h2> 寫件數：「待決策 · 2 件」；空段「待決策 · 目前沒有」。頁首摘要不寫件數。
 #   - 選項框：todo／decide／wiki 每張卡一個 [data-pick]，T／A／W＋數字、字首合段、全頁不重複、等於卡片第一個 .k；
 #     data-opts 2～3 項、依序 a／b／c、每項 ^[a-z]:[^|"\\]+$；todo 固定 a:做好了|b:卡住了，wiki 固定 a:同意|b:不同意。
+#   - 提案卡（wiki）：<h3> 編號後的標題開頭是【新頁】、【補寫】或【改寫】（簡體也收）；補寫、改寫卡要有 <p class="wiki-target wiki-had">（那頁已經有什麼）。
 #   - 第 1 段每件：第一個 <b> 是標題，.st 是狀態標籤，其餘可見文字（不含 .k 編號、<details> 內）是「現在到哪、下一步」。
 #   - 階段狀態：data-item="key" data-state="doing|ok|hold"；同一 key 在各段要一致，項目裡的 .st 顏色 class 也要一致。
 #   - 編號：已處理取每件第一個 .k 的文字，攤開區與摺疊區各自照 A 再 W、遞增，整段不重複。
@@ -394,6 +395,17 @@ def check(path):
         if len({s for _, s in places}) > 1:
             desc = "、".join(f"{SECTION_NAMES.get(sid, sid)}={s}" for sid, s in places)
             warn("跨段", f"data-item=\"{key}\"", f"狀態不一致：{desc}（以第 3 段為準）")
+
+    # 4b. 提案卡（第 6 段）：標題開頭標【新頁】【補寫】【改寫】；補寫、改寫要有 <p class="wiki-had">（那頁已經有什麼、哪個 W 寫的）
+    for i, it in enumerate(items("wiki"), 1):
+        name = label_of(it, i)
+        h = it.find(lambda n: n.tag == "h3")
+        title = re.sub(r"^[^\w【]+", "", h.text(lambda n: "k" in n.cls())) if h else ""  # 編號後的點、句點、頓號、空白都去掉
+        tag = re.match(r"^【(新頁|新页|補寫|补写|改寫|改写)】", title)
+        if not tag:
+            warn("wiki", name, f"標題開頭要標【新頁】（新開一頁）、【補寫】（在已有的頁加內容）或【改寫】（改、合併、刪已有的內容）；現在讀到的開頭是「{title[:12] or '（空）'}」")
+        elif tag.group(1) not in ("新頁", "新页") and not it.find(lambda n: "wiki-had" in n.cls()):
+            warn("wiki", name, f"【{tag.group(1)}】要有 <p class=\"wiki-target wiki-had\">已有：那頁現在寫了什麼（之前哪個 W 寫的）</p>，「寫到」那行只寫這次的變動")
 
     # 5. 選項框：data-pick 與 data-opts（第 4～6 段每張卡）
     num_re = re.compile(r"^([AW])(\d+)$")
