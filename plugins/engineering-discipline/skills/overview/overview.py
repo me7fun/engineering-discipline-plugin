@@ -19,6 +19,9 @@
 #   | 編號 | 工項 | 狀態 | 等你 | 細節 |
 #   |---|---|---|---|---|
 #   | P1 | … | 進行中 | T1, A2 | [報告](https://…) · 進度檔 .claude/state/x.md |
+#   | P2 | …（大工項，拆成子項） | 進行中 | — | [報告](https://…) |
+#   | P2-1 | … | 完成 | — | [報告](https://…) |      ← 子項：緊接在母項底下，編號 <母項>-<n>
+#   | P2-2 | … | 等你 | A1 | [報告](https://…) |
 #
 #   ## 插件
 #   （同上，編號 X<n>）
@@ -28,6 +31,8 @@
 #
 # 規則：表格空的時候只放表頭（或一行「目前沒有」）；編號 P 在本總表內不重複、X 全專案不重複且小於「下一個插件編號」；
 # 狀態只能是 STATUSES；「等你」是「—」或 T／A／W 編號以「, 」分隔；細節裡的連結用 [文字](網址)。
+# 子項（P3-1、X5-2）：母項要在同一區、在它上面；同一個母項的子項連在一起、緊接在母項底下；
+# 母項要等子項都完成或放棄才能「完成」。頁面上子項縮排顯示在母項底下，做完的子項收進「完成 N 項」。
 
 import html
 import os
@@ -39,7 +44,7 @@ HEADER_FIELDS = ["狀態", "開始", "頁面", "下一個插件編號", "更新"
 OVERVIEW_STATES = ["進行中", "結束中", "沒有系統"]
 SECTIONS = ["工項", "插件", "結束檢查"]
 COLUMNS = ["編號", "", "狀態", "等你", "細節"]  # 第 2 欄名稱依區段：工項／插件
-MAX_BYTES = 6 * 1024
+MAX_BYTES = 8 * 1024
 WAIT_RE = re.compile(r"^(—|-|[TAW]\d+(\s*,\s*[TAW]\d+)*)$")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", re.IGNORECASE)
 
@@ -124,12 +129,24 @@ def parse(text):
     # 列
     for sec, prefix in (("工項", "P"), ("插件", "X")):
         seen = set()
-        for r in data["sections"].get(sec, []):
+        rows = data["sections"].get(sec, [])
+        prev_parent = None  # 上一列所屬的母項編號（母項本身或它的子項）
+        for r in rows:
             where = f"「## {sec}」第 {r['line']} 行"
-            if not re.fullmatch(prefix + r"\d+", r["id"]):
-                errors.append(f"{where}：編號要是 {prefix}<數字>，現在是「{r['id']}」")
-            elif r["id"] in seen:
-                errors.append(f"{where}：編號 {r['id']} 重複")
+            m = re.fullmatch(prefix + r"(\d+)(?:-(\d+))?", r["id"])
+            if not m:
+                errors.append(f"{where}：編號要是 {prefix}<數字>（子項 {prefix}<數字>-<數字>），現在是「{r['id']}」")
+                prev_parent = None
+            else:
+                if r["id"] in seen:
+                    errors.append(f"{where}：編號 {r['id']} 重複")
+                parent = prefix + m.group(1)
+                if m.group(2):
+                    if parent not in seen:
+                        errors.append(f"{where}：子項 {r['id']} 的母項 {parent} 要在它上面")
+                    elif prev_parent != parent:
+                        errors.append(f"{where}：子項 {r['id']} 要緊接在母項 {parent} 和它的其他子項底下")
+                prev_parent = parent
             seen.add(r["id"])
             if r["status"] not in STATUSES:
                 errors.append(f"{where}：狀態只能是 {'／'.join(STATUSES)}，現在是「{r['status']}」")
@@ -141,6 +158,11 @@ def parse(text):
                 errors.append(f"{where}：狀態是「等你」，「等你」欄要寫是哪幾個編號")
             if not r["name"]:
                 errors.append(f"{where}：名稱是空的")
+        for r in rows:
+            kids = [c for c in rows if c["id"].startswith(r["id"] + "-")]
+            open_kids = [c["id"] for c in kids if c["status"] not in ("完成", "放棄")]
+            if r["status"] == "完成" and open_kids:
+                errors.append(f"「## {sec}」第 {r['line']} 行：{r['id']} 還有子項 {'、'.join(open_kids)} 沒完成或放棄，不能標「完成」")
     if nxt and re.fullmatch(r"X\d+", nxt):
         limit = int(nxt[1:])
         for r in data["sections"].get("插件", []):
@@ -172,27 +194,59 @@ def _cell(text):
 STATE_CLASS = {"排隊": "hold", "進行中": "doing", "等你": "wait", "卡住": "stuck", "完成": "ok", "放棄": "hold"}
 
 
+def _kid(r):
+    """子項的母項編號（P3-1 → P3）；不是子項回 None"""
+    m = re.fullmatch(r"([PX]\d+)-\d+", r["id"])
+    return m.group(1) if m else None
+
+
 def _rows(rows, empty):
     if not rows:
         return f'<p class="empty">{empty}</p>'
     out = ['<ul class="rows">']
     for r in rows:
-        wait = ""
-        if r["wait"] not in ("—", "-"):
-            chips = "".join(f'<span class="chip">{html.escape(r["id"])}-{html.escape(w.strip())}</span>' for w in r["wait"].split(","))
-            wait = f'<p class="wait">等你：{chips}</p>'
-        detail = "" if r["detail"] in ("", "—", "-") else f'<p class="detail">{_cell(r["detail"])}</p>'
-        # 有報告的項目：標題本身就是連到報告的連結（細節欄第一個文字是「報告」的連結）
-        report = next((m.group(2) for m in LINK_RE.finditer(r["detail"]) if m.group(1).strip() == "報告"), "")
-        name = html.escape(r["name"])
-        title = f'<a class="title" href="{html.escape(report)}">{name}</a>' if report else name
-        out.append(
-            f'<li id="{html.escape(r["id"].lower())}"><span class="k">{html.escape(r["id"])}</span><div>'
-            f'<p class="head"><b>{title}</b><span class="st {STATE_CLASS.get(r["status"], "hold")}">{html.escape(r["status"])}</span></p>'
-            f"{wait}{detail}</div></li>"
-        )
+        if _kid(r):
+            continue  # 子項畫在母項底下
+        kids = [c for c in rows if _kid(c) == r["id"]]
+        out.append(_row(r, _kids(kids)))
     out.append("</ul>")
     return "".join(out)
+
+
+def _kids(kids):
+    """母項底下的子項：還沒做完的攤開，完成／放棄的收進「完成 N 項」"""
+    if not kids:
+        return ""
+    live = [c for c in kids if c["status"] not in ("完成", "放棄")]
+    done = [c for c in kids if c["status"] in ("完成", "放棄")]
+    out = []
+    if live:
+        out.append('<ul class="rows sub">' + "".join(_row(c) for c in live) + "</ul>")
+    if done:
+        out.append(
+            f'<details class="subdone"><summary>完成 {len(done)} 項</summary><ul class="rows sub">'
+            + "".join(_row(c) for c in done)
+            + "</ul></details>"
+        )
+    return "".join(out)
+
+
+def _row(r, extra=""):
+    """一列（母項或子項）；extra 是畫在它底下的子項"""
+    wait = ""
+    if r["wait"] not in ("—", "-"):
+        chips = "".join(f'<span class="chip">{html.escape(r["id"])}-{html.escape(w.strip())}</span>' for w in r["wait"].split(","))
+        wait = f'<p class="wait">等你：{chips}</p>'
+    detail = "" if r["detail"] in ("", "—", "-") else f'<p class="detail">{_cell(r["detail"])}</p>'
+    # 有報告的項目：標題本身就是連到報告的連結（細節欄第一個文字是「報告」的連結）
+    report = next((m.group(2) for m in LINK_RE.finditer(r["detail"]) if m.group(1).strip() == "報告"), "")
+    name = html.escape(r["name"])
+    title = f'<a class="title" href="{html.escape(report)}">{name}</a>' if report else name
+    return (
+        f'<li id="{html.escape(r["id"].lower())}"><span class="k">{html.escape(r["id"])}</span><div>'
+        f'<p class="head"><b>{title}</b><span class="st {STATE_CLASS.get(r["status"], "hold")}">{html.escape(r["status"])}</span></p>'
+        f"{wait}{detail}{extra}</div></li>"
+    )
 
 
 CSS = """
@@ -216,8 +270,10 @@ section{margin-top:28px}.card{background:var(--surface);border:1px solid var(--l
 .wait{font-size:13px;color:var(--ink-2);margin-top:2px}.chip{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;font-size:12px;font-weight:700;background:var(--decide-bg);color:var(--decide)}
 .detail{font-size:13.5px;color:var(--ink-2);margin-top:2px;overflow-wrap:anywhere}a{color:var(--accent-ink)}
 a.title{color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}a.title:hover{color:var(--accent-ink)}
+.rows.sub{margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}.rows.sub>li{grid-template-columns:52px 1fr;padding:6px 0;font-size:14px}
+.subdone{margin-top:4px;font-size:13px;color:var(--ink-2)}.subdone>summary{cursor:pointer;color:var(--accent-ink)}
 .empty{color:var(--ink-2);padding:10px 0;font-size:14px}footer{margin-top:36px;font-size:12.5px;color:var(--muted)}
-@media (max-width:560px){h1{font-size:22px}.rows>li{grid-template-columns:38px 1fr}}
+@media (max-width:560px){h1{font-size:22px}.rows>li{grid-template-columns:38px 1fr}.rows.sub>li{grid-template-columns:46px 1fr}}
 """
 
 

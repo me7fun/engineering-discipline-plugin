@@ -1053,7 +1053,7 @@ function fakeClaude() {
       `const st=${JSON.stringify(state)};\n` +
       "if(fs.existsSync(st+'.fail')){process.exit(1)}\n" +
       "if(a[0]==='agents'){fs.appendFileSync(st+'.calls','x');process.stdout.write(fs.readFileSync(st,'utf8'))}\n" +
-      "else if(a[0]==='logs'){process.stdout.write('\\x1b[>1u\\x1b[1m工作中\\x1b[0m\\r\\n寫好了 one.txt\\n\\x1b]0;title\\x07P5 完成\\n\\x1b7\\x1b(B')}\n"
+      "else if(a[0]==='logs'){if(fs.existsSync(st+'.slowlogs')){const e=Date.now()+Number(fs.readFileSync(st+'.slowlogs','utf8'));while(Date.now()<e){}}process.stdout.write('\\x1b[>1u\\x1b[1m工作中\\x1b[0m\\r\\n寫好了 one.txt\\n\\x1b]0;title\\x07P5 完成\\n\\x1b7\\x1b(B')}\n"
   );
   fs.chmodSync(bin, 0o755);
   return { dir, state, bin };
@@ -1416,4 +1416,70 @@ test("report-check-gate：发布决策报告前跑 build.py --check，没过挡�
   // 设定关掉
   fs.writeFileSync(path.join(sb.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ reportCheck: false }));
   assert.strictEqual(gate("Artifact", { path: "bad.html" }), "allow");
+});
+
+test("dispatch-watch／overview-sync：子项编号 P3-1 认得", () => {
+  const w = require("./dispatch-watch");
+  const a = w.parseArgs(["P3-1=aaaa1111", "P3-2=bbbb2222:parked", "p3-3=cccc3333"], { dispatch: { pollSeconds: 30 } });
+  assert.deepStrictEqual(
+    a.watch.map((x) => [x.item, x.id, x.parked]),
+    [["P3-1", "aaaa1111", false], ["P3-2", "bbbb2222", true], ["P3-3", "cccc3333", false]]
+  );
+  const sync = require("./overview-sync");
+  if (sync.rowFor) {
+    const ov = "| P3 | 大 | 進行中 | — | 進度檔 .claude/state/p3.md |\n| P3-1 | 小 | 進行中 | — | 進度檔 .claude/state/p3-1.md |\n";
+    assert.strictEqual(sync.rowFor(ov, ".claude/state/p3-1.md"), "P3-1");
+    assert.strictEqual(sync.rowFor(ov, ".claude/state/p3.md"), "P3");
+  }
+});
+
+test("dispatch-watch：新开一个，旧的就安静结束（exit 4），不重复报", async () => {
+  const fc = fakeClaude();
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "busy", state: "working" }]));
+  const first = watch(fc, ["P5=aaaa1111", "--max-minutes", "1"]);
+  await afterPolls(fc, 1);
+  const second = watch(fc, ["P5=aaaa1111", "--max-minutes", "0.02"]);
+  const r1 = await first;
+  assert.strictEqual(r1.code, 4, "旧的被换掉");
+  assert.match(r1.out, /另一個 dispatch-watch 已經接手/);
+  const r2 = await second;
+  assert.strictEqual(r2.code, 2, "新的照常盯到时间到");
+});
+
+test("dispatch-watch：--record 不同的两个 watcher 各盯各的，不互相踢掉", async () => {
+  const fc = fakeClaude();
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "busy", state: "working" }]));
+  const a = watch(fc, ["--record", "p3-big", "P3-1=aaaa1111", "--max-minutes", "0.03"]);
+  await afterPolls(fc, 1);
+  const b = watch(fc, ["--record", "dispatch", "P5=aaaa1111", "--max-minutes", "0.02"]);
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.strictEqual(ra.code, 2, "不同纪录名不会被踢掉");
+  assert.strictEqual(rb.code, 2);
+  assert.ok(fs.existsSync(path.join(fc.dir, ".claude", "state", "dispatch-watch.p3-big.owner")));
+  assert.ok(fs.existsSync(path.join(fc.dir, ".claude", "state", "dispatch-watch.dispatch.json")));
+});
+
+test("dispatch-watch：组报告途中被换掉，旧的不报（exit 4），只由新的报一次；--record 名称取档名、中文也分得开", async () => {
+  const w = require("./dispatch-watch");
+  assert.strictEqual(w.recordName(".claude/state/dispatch.md"), "dispatch");
+  assert.strictEqual(w.recordName("dispatch"), "dispatch");
+  assert.strictEqual(w.recordName("C:\\x\\.claude\\state\\p3-manga.md"), "p3-manga");
+  assert.strictEqual(w.recordName("漫畫在地化.md"), "漫畫在地化");
+  assert.match(w.recordName("$$$"), /^h[0-9a-f]{10}$/);
+  assert.strictEqual(w.recordName("🙂.md"), w.recordName(".claude/state/🙂.md"), "符号档名取档名后 hash 一致");
+  assert.notStrictEqual(w.recordName("กิน"), w.recordName("กน"), "结合符号保留");
+  assert.strictEqual(w.recordName("が".normalize("NFD")), w.recordName("が"), "NFD／NFC 一致");
+  const fc = fakeClaude();
+  fs.writeFileSync(fc.state, JSON.stringify([{ id: "aaaa1111", status: "idle", state: "blocked" }]));
+  fs.writeFileSync(fc.state + ".slowlogs", "2500");
+  const first = watch(fc, ["--record", "r", "P5=aaaa1111", "--grace", "0", "--max-minutes", "1"]);
+  await afterPolls(fc, 1);
+  await new Promise((r) => setTimeout(r, 600)); // 旧的正在跑 claude logs
+  fs.unlinkSync(fc.state + ".slowlogs");
+  const second = watch(fc, ["--record", "r", "P5=aaaa1111", "--grace", "0", "--max-minutes", "1"]);
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.strictEqual(r1.code, 4, "旧的组完报告发现被换掉，不报");
+  assert.ok(!/■ P5/.test(r1.out));
+  assert.strictEqual(r2.code, 0);
+  assert.match(r2.out, /■ P5/);
 });

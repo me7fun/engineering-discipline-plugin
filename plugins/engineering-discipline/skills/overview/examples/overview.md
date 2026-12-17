@@ -11,7 +11,11 @@
 |---|---|---|---|---|
 | P1 | 公會 UI | 完成 | — | [報告](https://claude.ai/artifact/example-p1) |
 | P2 | 加入公會 | 等你 | T1, A2 | [報告](https://claude.ai/artifact/example-p2) · 進度檔 .claude/state/guild-join.md |
-| P3 | 公會成員列表 | 排隊 | — | 計畫 plans/guild-members.md |
+| P3 | 公會成員列表（大，拆成子項） | 進行中 | — | [報告](https://claude.ai/artifact/example-p3) · 進度檔 .claude/state/guild-members.md |
+| P3-1 | 成員資料 API | 完成 | — | [報告](https://claude.ai/artifact/example-p3-1) · [母項報告](https://claude.ai/artifact/example-p3) |
+| P3-2 | 列表畫面 | 等你 | A1 | [報告](https://claude.ai/artifact/example-p3-2) · 進度檔 .claude/state/guild-members-2.md · [母項報告](https://claude.ai/artifact/example-p3) |
+| P3-3 | 踢人與權限 | 排隊 | — | [母項報告](https://claude.ai/artifact/example-p3) |
+| P4 | 公會聊天 | 排隊 | — | 計畫 plans/guild-chat.md |
 
 ## 插件
 | 編號 | 插件 | 狀態 | 等你 | 細節 |

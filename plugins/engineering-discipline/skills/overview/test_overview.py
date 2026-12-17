@@ -118,7 +118,7 @@ class PageTest(unittest.TestCase):
         data, _ = overview.parse(EXAMPLE)
         page = overview.render(data)
         self.assertIn('<a class="title" href="https://claude.ai/artifact/example-p2">加入公會</a>', page)
-        self.assertNotIn('<a class="title" href', page.split('id="p3"')[1].split("</li>")[0], "沒有報告的項目標題不是連結")
+        self.assertNotIn('<a class="title" href', page.split('id="p4"')[1].split("</li>")[0], "沒有報告的項目標題不是連結")
 
     def test_javascript_link_not_linked(self):
         t = EXAMPLE.replace("| X4 | 換登入頁背景 | 排隊 | — | — |", "| X4 | 換登入頁背景 | 排隊 | — | [x](javascript:alert(1)) |")
@@ -143,6 +143,46 @@ class PageTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(os.path.exists(os.path.join(d, "overview.html")))
 
+
+
+class SubItemTest(unittest.TestCase):
+    def test_example_has_sub_items(self):
+        self.assertIn("| P3-1 |", EXAMPLE)
+        self.assertEqual(errs(EXAMPLE), [])
+
+    def test_sub_item_needs_parent_above(self):
+        t = EXAMPLE.replace("| P3-3 | 踢人與權限 | 排隊 | — | [母項報告](https://claude.ai/artifact/example-p3) |\n", "").replace(
+            "| P4 | 公會聊天 | 排隊 | — | 計畫 plans/guild-chat.md |", "| P4 | 公會聊天 | 排隊 | — | 計畫 plans/guild-chat.md |\n| P9-1 | 沒有母項 | 排隊 | — | — |")
+        self.assertTrue(any("母項 P9 要在它上面" in e for e in errs(t)))
+
+    def test_sub_items_contiguous(self):
+        self.assertIn("| P3-3 | 踢人與權限 | 排隊 | — | [母項報告]", EXAMPLE)
+        t = EXAMPLE.replace("| P3-3 | 踢人與權限 | 排隊 | — | [母項報告](https://claude.ai/artifact/example-p3) |\n", "").replace(
+            "| P4 | 公會聊天 | 排隊 | — | 計畫 plans/guild-chat.md |", "| P4 | 公會聊天 | 排隊 | — | 計畫 plans/guild-chat.md |\n| P3-3 | 踢人與權限 | 排隊 | — | — |")
+        self.assertEqual(t.count("| P3-3 |"), 1)
+        self.assertTrue(any("要緊接在母項 P3" in e for e in errs(t)))
+
+    def test_parent_done_needs_kids_done(self):
+        t = EXAMPLE.replace("| P3 | 公會成員列表（大，拆成子項） | 進行中 |", "| P3 | 公會成員列表（大，拆成子項） | 完成 |")
+        self.assertTrue(any("還有子項 P3-2、P3-3" in e for e in errs(t)))
+
+    def test_bad_sub_id(self):
+        t = EXAMPLE.replace("| P3-3 |", "| P3-x |")
+        self.assertTrue(any("P<數字>-<數字>" in e for e in errs(t)))
+
+    def test_extra_sub_items(self):
+        t = EXAMPLE.replace("| X3 | 修好友列表閃退 | 進行中 | — | 進度檔 .claude/state/friend-crash.md |",
+                            "| X3 | 修好友列表閃退 | 進行中 | — | 進度檔 .claude/state/friend-crash.md |\n| X3-1 | 查 log | 完成 | — | — |")
+        self.assertEqual(errs(t), [])
+
+    def test_render_nests_and_folds(self):
+        page = overview.render(overview.parse(EXAMPLE)[0])
+        p3 = page.split('<li id="p3">')[1].split('<li id="p4">')[0]
+        self.assertIn('<ul class="rows sub"><li id="p3-2">', p3, "沒做完的子項縮排在母項底下")
+        self.assertIn('<details class="subdone"><summary>完成 1 項</summary>', p3, "做完的收起來")
+        self.assertIn('<li id="p3-1">', p3.split("subdone")[1])
+        self.assertIn('<span class="chip">P3-2-A1</span>', p3)
+        self.assertEqual(page.count('<li id="p3-'), 3)
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,13 +55,13 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** 总表里细节栏提到这个档名的那一行的编号（P1／X3）；档名前后要是边界；找不到回 "" */
+/** 总表里细节栏提到这个档名的那一行的编号（P1／X3／子项 P3-1）；档名前后要是边界；找不到回 "" */
 function rowFor(overviewText, file) {
   const base = path.basename(String(file || "").replace(/\\/g, "/"));
   if (!base) return "";
   const re = new RegExp("(^|[\\s/\\\\`(（：:、，,\\[])" + escapeRe(base) + "(?![\\w.-])", process.platform === "win32" ? "i" : "");
   for (const line of String(overviewText).split(/\r?\n/)) {
-    const m = /^\s*\|\s*([PX]\d+)\s*\|/.exec(line);
+    const m = /^\s*\|\s*([PX]\d+(?:-\d+)?)\s*\|/.exec(line);
     if (m && re.test(line)) return m[1];
   }
   return "";

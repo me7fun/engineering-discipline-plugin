@@ -13,17 +13,20 @@
  *   停下来等用户的（等你、卡住、卡在视窗）加 :parked：不套缓冲时间。拿它「上次被看到的样子」（状态、总表那一行）当基准，
  *   之后看到它在做事、或样子变了（例如用户 attach 回答后它很快做完、总表改成完成、失败、被删）就报
  *   （用户 attach 进去回答或用手机按掉视窗之后，它会接着做，做完调度对话才收得到）。
- *   基准存在 <专案>/.claude/state/dispatch-watch.json，每个 watcher 结束时写入，下一个 watcher 接着比——
+ *   基准存在 <专案>/.claude/state/dispatch-watch[.<纪录名>].json，每个 watcher 结束时写入，下一个 watcher 接着比——
  *   两个 watcher 之间（调度对话在处理、问用户的空档）发生的变化也不会漏。档里没有它的基准时用第一次查询的样子，
  *   这时已经失败、被停掉、不在清单上的直接报。总表那一行读到空的（别的对话正在写总表）当成「不知道」，不拿来比。
  *   超过 --max-minutes（预设 60）没有变化（盯着的还在做事、:parked 的还停着）：exit 2，印目前状态（调度对话再开一个继续盯）。
  *   `claude` 跑不出来：连续 3 次就 exit 3（找不到执行档会直接说）。
+ *   同一个调度对话同时只留一个 watcher：开始时把自己的标记写进 .claude/state/dispatch-watch[.<纪录名>].owner，
+ *   每轮查询前、报告前看一眼，被新开的 watcher 换掉了就安静结束，exit 4（调度对话压缩后照交接重开一个，旧的就不会重复报）。
+ *   --record <调度纪录档名>：一个调度对话一组档（owner 与基准档），同一个专案有好几个调度对话时各盯各的。
  *
  * 输出（stdout，一段一个停下来的对话）：编号、名称、状态、白话判读；总表里那一项的那一行（判断完成／等你／卡住以它为准）；
  * 以及 `claude logs` 去掉终端控制码后的最后约 1200 字（只给人看，终端画面的最后几行常是输入框，不拿来判断）。
  *
  * 编号比对：完全相同，或至少 8 码的开头相符（`claude agents` 给的是 8 码）；不用名称，名称可能重复。
- * 不动对话：只跑 `claude agents --json --all` 与 `claude logs`，不停、不删任何对话；只写自己的基准档 .claude/state/dispatch-watch.json。
+ * 不动对话：只跑 `claude agents --json --all` 与 `claude logs`，不停、不删任何对话；只写自己的基准档与 owner 档（.claude/state/dispatch-watch[.<纪录名>].json／.owner）。
  * 测试用：环境变数 CLAUDE_BIN 可以换掉 claude 执行档；DISPATCH_WATCH_SLEEP_MS 可以缩短每轮间隔。
  */
 
@@ -35,7 +38,16 @@ const lib = require("./lib");
 
 const BIN = process.env.CLAUDE_BIN || "claude";
 const ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
-const ITEM_RE = /^[PX]\d+$/;
+const ITEM_RE = /^[PX]\d+(?:-\d+)?$/;
+
+/** --record 的值 → 档名用的名称：取档名（去掉路径与 .md），保留各国文字、数字、_ 与 -；洗完是空的就用原字串的短 hash */
+function recordName(v) {
+  const raw = String(v || "").trim();
+  if (!raw) return "";
+  const base = raw.replace(/\\/g, "/").split("/").pop().replace(/\.md$/i, "").normalize("NFC");
+  const clean = base.replace(/[^\p{L}\p{M}\p{N}_-]/gu, "").slice(0, 60);
+  return clean || "h" + require("crypto").createHash("sha1").update(base).digest("hex").slice(0, 10);
+}
 
 function parseArgs(argv, cfg) {
   const watch = []; // { item, id }
@@ -43,6 +55,7 @@ function parseArgs(argv, cfg) {
   let maxMinutes = 60;
   let grace = 20;
   let config = false;
+  let record = "";
   const num = (v, d) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
   for (let i = 0; i < argv.length; i++) {
     const a = String(argv[i] || "");
@@ -50,8 +63,9 @@ function parseArgs(argv, cfg) {
     else if (a === "--max-minutes") maxMinutes = num(argv[++i], maxMinutes);
     else if (a === "--grace") grace = num(argv[++i], grace);
     else if (a === "--config") config = true;
+    else if (a === "--record") record = recordName(argv[++i]);
     else if (!a.startsWith("--")) {
-      const m = /^([PXpx]\d+)=(.+)$/.exec(a);
+      const m = /^([PXpx]\d+(?:-\d+)?)=(.+)$/.exec(a);
       const item = m ? m[1].toUpperCase() : "";
       let id = m ? m[2] : a;
       const parked = /:parked$/i.test(id);
@@ -62,7 +76,7 @@ function parseArgs(argv, cfg) {
   if (every < 5) every = 5;
   if (maxMinutes <= 0) maxMinutes = 60;
   if (grace < 0) grace = 0;
-  return { watch, every, maxMinutes, grace, config };
+  return { watch, every, maxMinutes, grace, config, record };
 }
 
 let lastError = "";
@@ -189,17 +203,55 @@ function changed(a, b) {
   return !!a.row && !!b.row && a.row !== b.row;
 }
 
+// 一个调度对话一组档（--record 调度纪录档名）：同一个专案有两个调度对话时，各盯各的，不互相踢掉、不互删基准
+let RECORD = "";
+function stateName(ext) {
+  return "dispatch-watch" + (RECORD ? "." + RECORD : "") + ext;
+}
+
 function baselineFile() {
-  return require("path").join(lib.projectRoot(), ".claude", "state", "dispatch-watch.json");
+  return require("path").join(lib.projectRoot(), ".claude", "state", stateName(".json"));
+}
+
+function ownerFile() {
+  return require("path").join(lib.projectRoot(), ".claude", "state", stateName(".owner"));
+}
+
+/** 写下自己是现在的 watcher；写不进去回 ""（不做单一检查，照常盯） */
+function claimOwner() {
+  const token = process.pid + "-" + Date.now();
+  try {
+    const f = ownerFile();
+    fs.mkdirSync(require("path").dirname(f), { recursive: true });
+    fs.writeFileSync(f, token);
+    return token;
+  } catch (_) {
+    return "";
+  }
+}
+
+/** 被新开的 watcher 换掉了吗（读不到档不算） */
+function replaced(token) {
+  if (!token) return false;
+  try {
+    const cur = fs.readFileSync(ownerFile(), "utf8").trim();
+    return !!cur && cur !== token;
+  } catch (_) {
+    return false;
+  }
 }
 
 function loadBaselines() {
-  try {
-    const v = JSON.parse(fs.readFileSync(baselineFile(), "utf8"));
-    return v && typeof v === "object" ? v : {};
-  } catch (_) {
-    return {};
+  // 带 --record 的档还没有时，读旧版共用的 dispatch-watch.json（升级当下不漏一次）
+  const files = [baselineFile()];
+  if (RECORD) files.push(require("path").join(lib.projectRoot(), ".claude", "state", "dispatch-watch.json"));
+  for (const f of files) {
+    try {
+      const v = JSON.parse(fs.readFileSync(f, "utf8"));
+      if (v && typeof v === "object") return v;
+    } catch (_) {}
   }
+  return {};
 }
 
 /** 存这次盯的每一个对话最后的样子；只留这次有列的（没列的已经完成或不盯了） */
@@ -224,17 +276,19 @@ async function main() {
   try {
     cfg = lib.loadConfig(lib.projectRoot());
   } catch (_) {}
-  const { watch, every, maxMinutes, grace, config } = parseArgs(process.argv.slice(2), cfg);
+  const { watch, every, maxMinutes, grace, config, record } = parseArgs(process.argv.slice(2), cfg);
+  RECORD = record;
   if (config) {
     console.log(JSON.stringify((cfg && cfg.dispatch) || lib.DEFAULT_CONFIG.dispatch));
     return 0;
   }
   if (!watch.length) {
-    console.log("用法：node dispatch-watch.js P5=<對話編號> [...] [--every 秒] [--max-minutes 60] [--grace 20]　或　--config");
+    console.log("用法：node dispatch-watch.js P5=<對話編號> [...] [--record <調度紀錄檔名>] [--every 秒] [--max-minutes 60] [--grace 20]　或　--config");
     return 1;
   }
   const start = Date.now();
   const deadline = start + maxMinutes * 60000;
+  const token = claimOwner();
   const sawBusy = {};
   const saved = loadBaselines();
   const baseline = {}; // :parked 的基准：上一个 watcher 存的，没有就用第一次查询的
@@ -243,6 +297,10 @@ async function main() {
   let fails = 0;
   const last = {};
   for (;;) {
+    if (replaced(token)) {
+      console.log("另一個 dispatch-watch 已經接手，這個結束（不用處理）。");
+      return 4;
+    }
     const list = listSessions();
     if (!list) {
       if (++fails >= 3) {
@@ -270,12 +328,22 @@ async function main() {
         }
       }
       if (stopped.length) {
+        const text = report(stopped); // 先组好（要跑 claude logs，可能要几秒），再确认没被换掉
+        if (replaced(token)) {
+          // 查询或组报告途中被新的 watcher 换掉：不存、不报，交给新的报（不然同一件事报两次）
+          console.log("另一個 dispatch-watch 已經接手，這個結束（不用處理）。");
+          return 4;
+        }
         saveBaselines(watch, keys);
-        console.log(report(stopped));
+        console.log(text);
         return 0;
       }
     }
     if (Date.now() >= deadline) {
+      if (replaced(token)) {
+        console.log("另一個 dispatch-watch 已經接手，這個結束（不用處理）。");
+        return 4;
+      }
       const busy = watch.filter((w) => !w.parked);
       const parked = watch.filter((w) => w.parked);
       saveBaselines(watch, keys);
@@ -303,4 +371,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { parseArgs, find, snap, working, meaning, cleanLog, ANSI };
+module.exports = { recordName, parseArgs, find, snap, working, meaning, cleanLog, ANSI };
