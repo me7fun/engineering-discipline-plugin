@@ -1483,3 +1483,145 @@ test("dispatch-watch：组报告途中被换掉，旧的不报（exit 4），只
   assert.strictEqual(r2.code, 0);
   assert.match(r2.out, /■ P5/);
 });
+
+// ---------- 对话里列选项却没写进报告／总表（ask-gate.js） ----------
+
+test("ask-gate：最后在对话列 a／b 选项、这一轮没写报告或总表 → 挡一次；有写、没选项、没总表、关掉 → 不挡", () => {
+  const gate = (sb, extra) => run("ask-gate.js", sb, Object.assign({ hook_event_name: "Stop", stop_hook_active: false }, extra || {}));
+  const opts = { type: "text", text: "要你選：\na：同時做（建議）\nb：先做 X9" };
+  const sb = sandbox();
+  writeOverview(sb, "task.md");
+  addUser(sb, "幫我處理 X9、X10", 60000);
+  addAssistant(sb, 100000, [{ type: "tool_use", name: "Read", input: { file_path: "/x" } }, opts], 30000);
+  const out = gate(sb);
+  assert.strictEqual(out.decision, "block");
+  assert.match(out.reason, /總表的「## 等你決定」/);
+  assert.match(out.reason, /傳給那一項的背景對話/);
+  assert.strictEqual(gate(sb, { stop_hook_active: true }), null);
+
+  for (const tool of [
+    { name: "mcp__claude-artifacts__publish_version", input: { content: "x" } },
+    { name: "Artifact", input: { file_path: "r.html" } },
+    { name: "Edit", input: { file_path: path.join(sb.root, ".claude", "overview.md") } },
+    { name: "Bash", input: { command: "python overview.py --page .claude/overview.md" } },
+    { name: "SendMessage", input: { to: "X9", message: "請把這題寫進報告" } },
+  ]) {
+    const s2 = sandbox();
+    writeOverview(s2, "task.md");
+    addUser(s2, "做事", 60000);
+    addAssistant(s2, 100000, [Object.assign({ type: "tool_use" }, tool), opts], 30000);
+    assert.strictEqual(gate(s2), null, tool.name + " 算写进去了");
+  }
+
+  const s3 = sandbox();
+  writeOverview(s3, "task.md");
+  addUser(s3, "問題", 60000);
+  addAssistant(s3, 100000, [opts, { type: "tool_use", name: "Read", input: { file_path: "/x" } }, { type: "text", text: "看完了，沒問題。" }], 30000);
+  assert.strictEqual(gate(s3), null, "选项在工具呼叫之前，最后一段没有选项");
+
+  const s4 = sandbox();
+  addUser(s4, "問題", 60000);
+  addAssistant(s4, 100000, [opts], 30000);
+  assert.strictEqual(gate(s4), null, "没有总表");
+
+  const s5 = sandbox();
+  writeOverview(s5, "task.md");
+  fs.writeFileSync(path.join(s5.root, ".claude", "engineering-discipline.config.json"), JSON.stringify({ askGate: false }));
+  addUser(s5, "問題", 60000);
+  addAssistant(s5, 100000, [opts], 30000);
+  assert.strictEqual(gate(s5), null, "关掉");
+
+  // 一段的起点：背景工作通知、别的对话转来的讯息都算新的一段，前面写过总表不算这一段写过
+  const s6 = sandbox();
+  writeOverview(s6, "task.md");
+  addUser(s6, "總表-A1 a", 60000);
+  addAssistant(s6, 100000, [{ type: "tool_use", name: "Edit", input: { file_path: path.join(s6.root, ".claude", "overview.md") } }], 50000);
+  fs.appendFileSync(s6.transcript, JSON.stringify({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: "<task-notification>done</task-notification>" } }) + "\n");
+  addAssistant(s6, 100000, [{ type: "tool_use", name: "mcp__claude-artifacts__read_artifact", input: { slug: "x" } }, { type: "tool_use", name: "Bash", input: { command: "python overview.py --check .claude/overview.md" } }, opts], 30000);
+  assert.strictEqual(gate(s6).decision, "block", "通知之后是新的一段；只读报告、只 --check 不算写进去");
+
+  const g = require("./ask-gate");
+  assert.strictEqual(g.hasOptions("A1 a、A2 a"), false, "编号不是选项");
+  assert.strictEqual(g.hasOptions("A. 甲\nB. 乙"), true, "大写");
+  assert.strictEqual(g.hasOptions("- **A**：甲\n- **B**：乙"), true);
+  assert.strictEqual(g.hasOptions("1. **a：** 甲\n2. **b：** 乙"), true);
+  assert.strictEqual(g.hasOptions("選項 a：甲\n選項 b：乙"), true);
+  assert.strictEqual(g.hasOptions("要合併嗎？a：全部；b：先不要"), true, "同一行");
+  assert.strictEqual(g.hasOptions("```yaml\na: 1\nb: 2\n```"), false, "程式码区块不算");
+  assert.strictEqual(g.hasOptions("1. 甲\n2. 乙"), false);
+  assert.strictEqual(g.hasOptions("- **a.** 甲\n- **b.** 乙"), true);
+  assert.strictEqual(g.hasOptions("(a) 甲\n(b) 乙"), true);
+});
+
+test("ask-gate：压缩摘要不是新的一段；build.py --check 不算写进去；讲的是总表上已有的编号就放行；程式码不算选项", () => {
+  const gate = (sb) => run("ask-gate.js", sb, { hook_event_name: "Stop", stop_hook_active: false });
+  const opts = { type: "text", text: "a：同時做\nb：先做 X9" };
+  const s1 = sandbox();
+  writeOverview(s1, "task.md");
+  addUser(s1, "做事", 60000);
+  addAssistant(s1, 100000, [{ type: "tool_use", name: "mcp__claude-artifacts__publish_version", input: { content: "x" } }], 50000);
+  fs.appendFileSync(s1.transcript, JSON.stringify({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued…" } }) + "\n");
+  addAssistant(s1, 100000, [opts], 30000);
+  assert.strictEqual(gate(s1), null, "压缩前写过报告，压缩后列选项不挡");
+
+  const s2 = sandbox();
+  writeOverview(s2, "task.md");
+  addUser(s2, "做事", 60000);
+  addAssistant(s2, 100000, [{ type: "tool_use", name: "Bash", input: { command: "python build.py --check r.html" } }, opts], 30000);
+  assert.strictEqual(gate(s2).decision, "block", "build.py --check 不算发布");
+
+  const s3 = sandbox();
+  const ov = writeOverview(s3, "task.md");
+  fs.writeFileSync(ov, fs.readFileSync(ov, "utf8").replace("## 工項", "## 等你決定\n| 編號 | 問題 | 選項 |\n|---|---|---|\n| A1 | 分組？ | a：同時；b：先後 |\n\n## 工項").replace("| P2 | 乙 | 進行中 | — |", "| P2 | 乙 | 等你 | A3 |"));
+  addUser(s3, "總表-A1 的 a 跟 b 差在哪？", 60000);
+  addAssistant(s3, 100000, [{ type: "text", text: "總表-A1：\na：同時做，比較快\nb：先後做，比較穩" }], 30000);
+  assert.strictEqual(gate(s3), null, "解释总表上已有的那一件");
+  addUser(s3, "P2 呢？", 20000);
+  addAssistant(s3, 100000, [{ type: "text", text: "P2 報告上有 A3：\na：甲\nb：乙" }], 10000);
+  assert.strictEqual(gate(s3), null, "转述那一行「等你」里有的编号");
+  addUser(s3, "還有嗎？", 8000);
+  addAssistant(s3, 100000, [{ type: "text", text: "P2 報告上有 A9：\na：甲\nb：乙" }], 5000);
+  assert.strictEqual(gate(s3).decision, "block", "编号不在总表上，不能光写编号混过");
+
+  const g = require("./ask-gate");
+  for (const c of ["設定寫成 `a: 1, b: 2` 就好", "~~~\na: 1\nb: 2\n~~~", "    a: 1\n    b: 2", "時間 a:10 b:20", "- a.ts 改了\n- b.ts 改了"]) {
+    assert.strictEqual(g.hasOptions(c), false, c);
+  }
+});
+
+test("ask-gate：全形冒号接英数也算选项；「P5 在等你：A1」放行；提到真编号又问新问题照挡；缩排清单项目不当程式码", () => {
+  const g = require("./ask-gate");
+  for (const c of ["a：Redis 快取\nb：Postgres", "a：P3 先做（建議）；b：X9 先做", "**a：Redis**\n**b：PG**", "1. 分組\n    - a：同時\n    - b：先後"]) {
+    assert.strictEqual(g.hasOptions(c), true, c);
+  }
+  const ov =
+    "## 等你決定\n| 編號 | 問題 | 選項 |\n|---|---|---|\n| A1 | x | a：y；b：z |\n\n## 工項\n| 編號 | 工項 | 狀態 | 等你 | 細節 |\n|---|---|---|---|---|\n| P2 | x | 等你 | A2 | — |\n";
+  const blocks = (t) => g.hasOptions(g.withoutRecorded(t, ov));
+  assert.strictEqual(blocks("P2 在等你：A2\na：甲\nb：乙"), false);
+  assert.strictEqual(blocks("總表-A1：\na：同時做\nb：先後"), false);
+  assert.strictEqual(blocks("總表-A1 還在等你。另外 P4 要不要拆？a：拆 b：不拆"), true, "同一段又问新问题");
+  assert.strictEqual(blocks("P2 報告上有 A2 還沒回。新問題：X5 要不要加？a：加 b：不加"), true);
+  assert.strictEqual(blocks("總表-A1 還在等你。\n\n新問題：\na：x\nb：y"), true);
+});
+
+test("ask-gate：转述已写好的编号时中间隔一两行说明或空行照放行；方案 A／Option A／表格／（建議）认得", () => {
+  const g = require("./ask-gate");
+  const ov =
+    "## 等你決定\n| 編號 | 問題 | 選項 |\n|---|---|---|\n| A1 | x | a：y；b：z |\n\n## 工項\n| 編號 | 工項 | 狀態 | 等你 | 細節 |\n|---|---|---|---|---|\n| P2 | x | 等你 | A2 | — |\n| P5 | x | 等你 | A1 | — |\n";
+  const blocks = (t) => g.hasOptions(g.withoutRecorded(t, ov));
+  for (const t of [
+    "P5 在等你：A1\n要不要改成 Redis？\na：改\nb：不改",
+    "總表上有總表-A1。\n問題：X9、X10 要同時做嗎？\na：x\nb：y",
+    "**P5 在等你：A1**（說明）\n\n- a：改\n- b：不改",
+    "報告上的 A2 是在問要不要拆：\na：拆\nb：不拆",
+  ]) {
+    assert.strictEqual(blocks(t), false, t);
+  }
+  for (const t of ["總表-A1 還在等你；另外 X5 要不要加？\na：加\nb：不加", "P5 在等你：A1，X9 也要你決定：\na：x\nb：y", "P5 在等你：A1。X9 拆不拆：a：拆；b：不拆"]) {
+    assert.strictEqual(blocks(t), true, t);
+  }
+  for (const c of ["- **選項 A**：甲\n- **選項 B**：乙", "**方案 A**：甲\n**方案 B**：乙", "- **A（建議）**：甲\n- **B**：乙", "Option A: x\nOption B: y", "| **A** | 同時 |\n| **B** | 先後 |", "    a：同時\n    b：先後"]) {
+    assert.strictEqual(g.hasOptions(c), true, c);
+  }
+  assert.strictEqual(g.hasOptions("    a: 1\n    b: 2"), false);
+});

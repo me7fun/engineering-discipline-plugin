@@ -14,6 +14,12 @@
 #   - 下一個插件編號：X<n>
 #   - 更新：YYYY-MM-DD HH:MM
 #   - 現況：<一句>
+#   - 下一個決定編號：A<n>            ← 有「## 等你決定」的列時一定要有；加了就一直留著（整區刪掉也不刪）
+#
+#   ## 等你決定                      ← 可省略；不屬於任何一項的問題（分組、合併哪些、要不要新增或拆工項）
+#   | 編號 | 問題 | 選項 |
+#   |---|---|---|
+#   | A1 | X9、X10 要同時做嗎？ | a：同時做（建議）；b：先 X9 再 X10 |
 #
 #   ## 工項
 #   | 編號 | 工項 | 狀態 | 等你 | 細節 |
@@ -33,6 +39,8 @@
 # 狀態只能是 STATUSES；「等你」是「—」或 T／A／W 編號以「, 」分隔；細節裡的連結用 [文字](網址)。
 # 子項（P3-1、X5-2）：母項要在同一區、在它上面；同一個母項的子項連在一起、緊接在母項底下；
 # 母項要等子項都完成或放棄才能「完成」。頁面上子項縮排顯示在母項底下，做完的子項收進「完成 N 項」。
+# 「## 等你決定」（可省略，有的話放在「## 工項」前面）：編號 A<n> 一路往下編、不重用（小於頁首「下一個決定編號」），選項欄至少有「a：」「b：」；
+# 跨項目提到時寫「總表-A1」；回答完就刪掉那一列。頁面上放在最上面。
 
 import html
 import os
@@ -43,6 +51,7 @@ STATUSES = ["排隊", "進行中", "等你", "卡住", "完成", "放棄"]
 HEADER_FIELDS = ["狀態", "開始", "頁面", "下一個插件編號", "更新", "現況"]
 OVERVIEW_STATES = ["進行中", "結束中", "沒有系統"]
 SECTIONS = ["工項", "插件", "結束檢查"]
+ASK = "等你決定"  # 可省略的區段，放在最前面
 COLUMNS = ["編號", "", "狀態", "等你", "細節"]  # 第 2 欄名稱依區段：工項／插件
 MAX_BYTES = 8 * 1024
 WAIT_RE = re.compile(r"^(—|-|[TAW]\d+(\s*,\s*[TAW]\d+)*)$")
@@ -94,6 +103,23 @@ def parse(text):
             current = line[3:].strip()
             order.append(current)
             data["sections"].setdefault(current, [])
+        elif current == ASK and line.strip().startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if cells and cells[0] == "編號":
+                header_seen[current] = True
+                if cells != ["編號", "問題", "選項"]:
+                    errors.append(f"「## {ASK}」的表頭要是「| 編號 | 問題 | 選項 |」")
+            elif cells and re.fullmatch(r"-+", cells[0].replace(":", "")):
+                pass
+            else:
+                if not header_seen.get(current):
+                    errors.append(f"「## {ASK}」第 {i + 1} 行：表格前面要先有表頭「| 編號 | 問題 | 選項 |」")
+                if len(cells) != 3:
+                    errors.append(f"「## {ASK}」第 {i + 1} 行要剛好 3 欄，現在 {len(cells)} 欄")
+                else:
+                    data["sections"][current].append({"id": cells[0], "q": cells[1], "opts": cells[2], "line": i + 1})
+        elif current == ASK and line.strip() and line.strip() != "目前沒有":
+            errors.append(f"「## {ASK}」第 {i + 1} 行不是表格列：問題一律寫在表格裡（沒有就刪掉這一區或寫「目前沒有」）")
         elif current in ("工項", "插件") and line.strip().startswith("|"):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             if cells and cells[0] == "編號":
@@ -120,8 +146,33 @@ def parse(text):
             if m:
                 data["close"] = m.group(1).strip()
         i += 1
-    if order != SECTIONS:
-        errors.append(f"區段要依序是 {'、'.join('## ' + s for s in SECTIONS)}，現在是 {'、'.join('## ' + s for s in order) or '沒有'}")
+    if order not in (SECTIONS, [ASK] + SECTIONS):
+        errors.append(
+            f"區段要依序是 {'、'.join('## ' + s for s in SECTIONS)}（「## {ASK}」可省略，有的話放最前面），"
+            f"現在是 {'、'.join('## ' + s for s in order) or '沒有'}"
+        )
+    seen_ask = set()
+    for r in data["sections"].get(ASK, []):
+        where = f"「## {ASK}」第 {r['line']} 行"
+        if not re.fullmatch(r"A\d+", r["id"]):
+            errors.append(f"{where}：編號要是 A<數字>，現在是「{r['id']}」")
+        elif r["id"] in seen_ask:
+            errors.append(f"{where}：編號 {r['id']} 重複")
+        seen_ask.add(r["id"])
+        if not r["q"]:
+            errors.append(f"{where}：問題是空的")
+        if not (re.search(r"(^|[；;\s])a[：:]", r["opts"]) and re.search(r"(^|[；;\s])b[：:]", r["opts"])):
+            errors.append(f"{where}：選項欄至少要有「a：…」「b：…」，用「；」隔開")
+    nd = data["fields"].get("下一個決定編號")
+    if nd is not None and not re.fullmatch(r"A\d+", nd):
+        errors.append(f"「下一個決定編號」要寫成 A<數字>，現在是「{nd}」")
+    elif data["sections"].get(ASK):
+        if nd is None:
+            errors.append(f"有「## {ASK}」的問題時，頁首要有「- 下一個決定編號：A<n>」（一路往下編、不重用，回答完刪掉的編號不再用）")
+        else:
+            for r in data["sections"][ASK]:
+                if re.fullmatch(r"A\d+", r["id"]) and int(r["id"][1:]) >= int(nd[1:]):
+                    errors.append(f"「## {ASK}」{r['id']} 不小於「下一個決定編號」{nd}：新增一件後要把它加一")
     if data["close"] is None:
         errors.append("「## 結束檢查」要有一行「- todo.md：未過」或「- todo.md：已過 YYYY-MM-DD」")
     elif not re.fullmatch(r"未過|已過 \d{4}-\d{2}-\d{2}", data["close"]):
@@ -249,6 +300,22 @@ def _row(r, extra=""):
     )
 
 
+def _asks(asks):
+    """頁面最上面的「等你決定」：不屬於任何一項的問題；沒有就不畫"""
+    if not asks:
+        return ""
+    out = ['<section id="ask"><h2>等你決定</h2><div class="card ask"><ul class="rows">']
+    for r in asks:
+        opts = "".join(f"<li>{_cell(o.strip())}</li>" for o in re.split(r"[；;]", r["opts"]) if o.strip())
+        out.append(
+            f'<li id="ask-{html.escape(r["id"].lower())}"><span class="k">{html.escape(r["id"])}</span><div>'
+            f'<p class="head"><b>{_cell(r["q"])}</b><span class="chip">總表-{html.escape(r["id"])}</span></p>'
+            f'<ul class="opts">{opts}</ul></div></li>'
+        )
+    out.append('</ul><p class="hint">在對話回「總表-A1 a」這樣的編號加選項就行。</p></div></section>')
+    return "".join(out)
+
+
 CSS = """
 :root{--ground:#F2F4F6;--surface:#FFF;--surface-2:#E9EDF1;--ink:#1B2430;--ink-2:#4E5A68;--muted:#7B8896;--line:#D6DCE3;
 --accent:#3E5C9A;--accent-ink:#2D4578;--decide:#B8790F;--decide-bg:#FBF3E2;--ok:#2E7D5B;--ok-bg:#E6F3EC;--hold:#6F7C89;--first:#B8322E;--first-bg:#FBE9E8}
@@ -272,6 +339,8 @@ section{margin-top:28px}.card{background:var(--surface);border:1px solid var(--l
 a.title{color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}a.title:hover{color:var(--accent-ink)}
 .rows.sub{margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}.rows.sub>li{grid-template-columns:52px 1fr;padding:6px 0;font-size:14px}
 .subdone{margin-top:4px;font-size:13px;color:var(--ink-2)}.subdone>summary{cursor:pointer;color:var(--accent-ink)}
+.card.ask{border-color:var(--decide);box-shadow:inset 3px 0 0 var(--decide)}.opts{margin:4px 0 0;padding-left:18px;font-size:14px;color:var(--ink-2)}
+.hint{font-size:12.5px;color:var(--muted);padding:6px 0 8px}
 .empty{color:var(--ink-2);padding:10px 0;font-size:14px}footer{margin-top:36px;font-size:12.5px;color:var(--muted)}
 @media (max-width:560px){h1{font-size:22px}.rows>li{grid-template-columns:38px 1fr}.rows.sub>li{grid-template-columns:46px 1fr}}
 """
@@ -280,7 +349,8 @@ a.title{color:var(--ink);text-decoration:underline;text-decoration-color:var(--a
 def render(data):
     f = data["fields"]
     title = data["title"] or "總表"
-    waiting = sum(
+    asks = data["sections"].get(ASK, [])
+    waiting = len(asks) + sum(
         1 for sec in ("工項", "插件") for r in data["sections"].get(sec, []) if r["wait"] not in ("—", "-")
     )
     alert = f"；{waiting} 件在等你" if waiting else ""
@@ -295,6 +365,7 @@ def render(data):
         f"<h1>{html.escape(title)}</h1>",
         f'<p class="now">{html.escape(f.get("現況", ""))}{html.escape(alert)}</p>',
         "</header>",
+        _asks(asks),
         '<section id="items"><h2>工項</h2><div class="card">',
         _rows(data["sections"].get("工項", []), "目前沒有進行中的系統" if f.get("狀態") == "沒有系統" else "目前沒有"),
         "</div></section>",

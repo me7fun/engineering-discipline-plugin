@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -183,6 +184,52 @@ class SubItemTest(unittest.TestCase):
         self.assertIn('<li id="p3-1">', p3.split("subdone")[1])
         self.assertIn('<span class="chip">P3-2-A1</span>', p3)
         self.assertEqual(page.count('<li id="p3-'), 3)
+
+
+class AskSectionTest(unittest.TestCase):
+    def test_example_ask_ok(self):
+        self.assertIn("## 等你決定", EXAMPLE)
+        self.assertEqual(errs(EXAMPLE), [])
+
+    def test_ask_optional(self):
+        t = re.sub(r"## 等你決定\n(?:\|.*\n)+\n", "", EXAMPLE).replace("- 下一個決定編號：A2\n", "")
+        self.assertNotIn("等你決定", t)
+        self.assertEqual(errs(t), [])
+
+    def test_ask_must_be_first(self):
+        block = re.search(r"## 等你決定\n(?:\|.*\n)+\n", EXAMPLE).group(0)
+        t = EXAMPLE.replace(block, "").replace("## 結束檢查", block + "## 結束檢查")
+        self.assertTrue(any("放最前面" in e for e in errs(t)))
+
+    def test_ask_needs_a_b(self):
+        t = EXAMPLE.replace("b：現在就同時做", "或者現在就同時做")
+        self.assertTrue(any("至少要有「a：…」「b：…」" in e for e in errs(t)))
+
+    def test_ask_id(self):
+        t = EXAMPLE.replace("| A1 | P4 公會聊天", "| Q1 | P4 公會聊天")
+        self.assertTrue(any("編號要是 A<數字>" in e for e in errs(t)))
+
+    def test_ask_rendered_on_top_and_counted(self):
+        page = overview.render(overview.parse(EXAMPLE)[0])
+        self.assertLess(page.index('<section id="ask">'), page.index('<section id="items">'))
+        self.assertIn('<span class="chip">總表-A1</span>', page)
+        self.assertIn("<li>a：等 P3 做完再開", page)
+        waits = sum(1 for sec in ("工項", "插件") for r in overview.parse(EXAMPLE)[0]["sections"][sec] if r["wait"] not in ("—", "-"))
+        self.assertIn(f"{waits + 1} 件在等你", page)
+
+
+class AskNumberTest(unittest.TestCase):
+    def test_next_decision_required_with_rows(self):
+        t = EXAMPLE.replace("- 下一個決定編號：A2\n", "")
+        self.assertTrue(any("下一個決定編號" in e for e in errs(t)))
+
+    def test_next_decision_must_exceed(self):
+        t = EXAMPLE.replace("- 下一個決定編號：A2", "- 下一個決定編號：A1")
+        self.assertTrue(any("不小於「下一個決定編號」A1" in e for e in errs(t)))
+
+    def test_no_rows_no_field_ok(self):
+        t = re.sub(r"## 等你決定\n(?:\|.*\n)+\n", "", EXAMPLE).replace("- 下一個決定編號：A2\n", "")
+        self.assertEqual(errs(t), [])
 
 if __name__ == "__main__":
     unittest.main()
