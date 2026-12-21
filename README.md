@@ -34,6 +34,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 - **规则**：同一件事被纠正第二次，或总帐出现「旧问题重开」时，要提文字规则或知识提案之前，先想能不能做成自动检查（lint、测试、hook），能就改提这个；加任何 hook 或检查都要用户当次同意；做不成自动检查的才写成文字。总帐每条「旧问题重开」列尾写去向：「→ 檢查：C<号> …」（C 编号只增不重用，要用户同意才加）或「→ 不做檢查：<理由>」。
 - **检查时机**：开场注入的文字；回合结束时 Stop hook（`recheck-gate.js`）看这一轮写过的进度档，总帐段里有「舊問題重開」却没写「檢查：」或「不做檢查」的列，就挡下一次请 Claude 补去向（同一对话同一列只提醒一次；程式码区块里的不算；`recheckGate: false` 关掉）。「被纠正第二次」还是只有文字，因为用程式判断不出来。
 - **规则范本**：`/engineering-discipline:lint-kit` 附 `agent-rules.mjs`（ESLint 9 flat config，纯 JS）：禁没附连结的说明型注解（注解没人检查、会过时，也常被 agent 拿来替绕路的写法辩护；附 issue、规格连结的放行，工具指令、授权宣告也放行）、禁特定 API（`bannedApis`）、目录 import 边界（`importBoundaries`）。错误讯息写给 agent 看：原因＋正确做法。用户同意 C 提案后照 skill 步骤加：只加那一项、先量既有违规数，多的话让用户选先 warn 还是先清。
+- **改完档自动跑 lint**：规则要有东西去跑才有用。PostToolUse hook（`lint-on-edit.js`，matcher `Edit|Write|MultiEdit`）每改一个 js／ts／vue 档，就从那个档往上找专案的 ESLint 设定（`eslint.config.*` 或 `.eslintrc*`），用专案自己装的 eslint 检查那一个档（找不到设定或没装 eslint 就什么都不做，不会用 npx 下载；逾时 20 秒放行）。有 error 就把「行:栏 规则 讯息」回给改档的那一方，子代理改档也一样。分两类：这次改到的行（Edit 用 new_string 的位置算，Write 整个档都算）每次都报；其他行多半是原本就有的，同一个对话、同一个档、同一条只报一次，并提醒照范围规则处理、不要顺手修。warning 预设不报（`lintOnEdit.warnings: true` 才报）；`lintOnEdit: false` 关掉。
 
 ### 四、结案检查
 
@@ -103,7 +104,7 @@ engineering-discipline-plugin/
 ├── README.md
 └── plugins/engineering-discipline/
     ├── .claude-plugin/plugin.json
-    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion、名称含 artifact) / PostToolUse / Stop / PreCompact
+    ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion、名称含 artifact) / PostToolUse(Edit 类、全部) / Stop / PreCompact
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
     │   ├── session-start.js             开场注入规则文字（≤60 行）
@@ -116,6 +117,8 @@ engineering-discipline-plugin/
     │   ├── bg-ask-gate.js               背景对话不准开选择题视窗（PreToolUse AskUserQuestion）
     │   ├── ask-gate.js                  对话里列了选项却没写进报告或总表就挡一次（Stop）
     │   ├── recheck-gate.js              总帐「舊問題重開」没写检查去向就挡一次（Stop）
+    │   ├── lint-on-edit.js              改完档用专案自己的 ESLint 检查那个档（PostToolUse）
+    │   ├── test-lint-on-edit.js         lint-on-edit 测试（node --test，ESLINT_DIR 指向装了 eslint 的资料夹）
     │   ├── test-recheck-gate.js         recheck-gate 测试（node --test）
     │   ├── report-check-gate.js         发布决策报告前自动跑 build.py --check（PreToolUse，名称含 artifact 的工具）
     │   ├── dispatch-watch.js            调度对话盯背景对话的状态，一变就结束（背景执行）

@@ -40,6 +40,8 @@ const DEFAULT_CONFIG = {
   askGate: true,
   // 「舊問題重開」检查去向（recheck-gate.js）：总帐那一列没写「檢查：」或「不做檢查」就挡一次；false＝关掉
   recheckGate: true,
+  // 改档后自动跑专案的 ESLint（lint-on-edit.js）：false＝关掉；或 { enabled, warnings（连 warning 也报）, timeoutMs }
+  lintOnEdit: { enabled: true, warnings: false, timeoutMs: 20000 },
   // 调度（dispatch skill）：同时最多几个背景对话、盯状态的间隔秒数
   dispatch: { maxParallel: 3, pollSeconds: 30 },
   // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
@@ -129,6 +131,15 @@ function mergeLayer(base, layer) {
   if (typeof layer.reportCheck === "boolean") out.reportCheck = layer.reportCheck;
   if (typeof layer.askGate === "boolean") out.askGate = layer.askGate;
   if (typeof layer.recheckGate === "boolean") out.recheckGate = layer.recheckGate;
+  if (layer.lintOnEdit === false) out.lintOnEdit = false;
+  else if (layer.lintOnEdit && typeof layer.lintOnEdit === "object" && !Array.isArray(layer.lintOnEdit)) {
+    const lo = layer.lintOnEdit;
+    const merged = Object.assign({}, base.lintOnEdit && typeof base.lintOnEdit === "object" ? base.lintOnEdit : DEFAULT_CONFIG.lintOnEdit);
+    if (typeof lo.enabled === "boolean") merged.enabled = lo.enabled;
+    if (typeof lo.warnings === "boolean") merged.warnings = lo.warnings;
+    if (Number.isInteger(lo.timeoutMs) && lo.timeoutMs >= 1000) merged.timeoutMs = lo.timeoutMs;
+    out.lintOnEdit = merged;
+  }
   const dp = layer.dispatch;
   if (dp && typeof dp === "object" && !Array.isArray(dp)) {
     const merged = Object.assign({}, base.dispatch);
