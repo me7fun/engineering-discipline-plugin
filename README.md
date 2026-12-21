@@ -31,8 +31,9 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 ### 三、纠正一次就改成自动检查
 
 - **为什么**：同一件事被纠正第二次，表示文字规则没挡住它；再加一条文字只会更容易被稀释。
-- **规则**：同一件事被纠正第二次，或总帐出现「旧问题重开」时，要提文字规则或知识提案之前，先想能不能做成自动检查（lint、测试、hook），能就改提这个；加任何 hook 或检查都要用户当次同意；做不成自动检查的才写成文字。
-- **检查时机**：目前只有开场注入的文字，没有 hook。
+- **规则**：同一件事被纠正第二次，或总帐出现「旧问题重开」时，要提文字规则或知识提案之前，先想能不能做成自动检查（lint、测试、hook），能就改提这个；加任何 hook 或检查都要用户当次同意；做不成自动检查的才写成文字。总帐每条「旧问题重开」列尾写去向：「→ 檢查：C<号> …」（C 编号只增不重用，要用户同意才加）或「→ 不做檢查：<理由>」。
+- **检查时机**：开场注入的文字；回合结束时 Stop hook（`recheck-gate.js`）看这一轮写过的进度档，总帐段里有「舊問題重開」却没写「檢查：」或「不做檢查」的列，就挡下一次请 Claude 补去向（同一对话同一列只提醒一次；程式码区块里的不算；`recheckGate: false` 关掉）。「被纠正第二次」还是只有文字，因为用程式判断不出来。
+- **规则范本**：`/engineering-discipline:lint-kit` 附 `agent-rules.mjs`（ESLint 9 flat config，纯 JS）：禁没附连结的说明型注解（注解没人检查、会过时，也常被 agent 拿来替绕路的写法辩护；附 issue、规格连结的放行，工具指令、授权宣告也放行）、禁特定 API（`bannedApis`）、目录 import 边界（`importBoundaries`）。错误讯息写给 agent 看：原因＋正确做法。用户同意 C 提案后照 skill 步骤加：只加那一项、先量既有违规数，多的话让用户选先 warn 还是先清。
 
 ### 四、结案检查
 
@@ -114,6 +115,8 @@ engineering-discipline-plugin/
     │   ├── overview-sync.js             这一轮改了进度档或 commit、总表没动时提醒同步（Stop）
     │   ├── bg-ask-gate.js               背景对话不准开选择题视窗（PreToolUse AskUserQuestion）
     │   ├── ask-gate.js                  对话里列了选项却没写进报告或总表就挡一次（Stop）
+    │   ├── recheck-gate.js              总帐「舊問題重開」没写检查去向就挡一次（Stop）
+    │   ├── test-recheck-gate.js         recheck-gate 测试（node --test）
     │   ├── report-check-gate.js         发布决策报告前自动跑 build.py --check（PreToolUse，名称含 artifact 的工具）
     │   ├── dispatch-watch.js            调度对话盯背景对话的状态，一变就结束（背景执行）
     │   ├── handoff-lib.js               自动交接共用：用量、压缩点、每个对话的交接状态、自动记录
@@ -127,6 +130,10 @@ engineering-discipline-plugin/
         ├── handoff/SKILL.md             /engineering-discipline:handoff（交接与接续）
         ├── dispatch/                    /engineering-discipline:dispatch（调度：背景对话平行做总表上的好几项）
         ├── overview/                    /engineering-discipline:overview（总表：SKILL.md、overview.py 检查与转页面、examples/、test_overview.py）
+        ├── lint-kit/                    /engineering-discipline:lint-kit（糾正變檢查的 ESLint 规则范本）
+        │   ├── SKILL.md
+        │   ├── agent-rules.mjs          三种规则：没附连结的注解、禁用 API、目录 import 边界
+        │   └── test-agent-rules.mjs     测试（node --test，要能 import eslint，否则跳过）
         ├── edge-browser/                /engineering-discipline:edge-browser（操控 Edge）
         │   ├── SKILL.md
         │   └── edge-cdp.js              纯 node 的 DevTools Protocol 工具

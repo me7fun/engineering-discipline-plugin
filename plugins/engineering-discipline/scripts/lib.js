@@ -38,6 +38,8 @@ const DEFAULT_CONFIG = {
   overviewSync: true,
   reportCheck: true,
   askGate: true,
+  // 「舊問題重開」检查去向（recheck-gate.js）：总帐那一列没写「檢查：」或「不做檢查」就挡一次；false＝关掉
+  recheckGate: true,
   // 调度（dispatch skill）：同时最多几个背景对话、盯状态的间隔秒数
   dispatch: { maxParallel: 3, pollSeconds: 30 },
   // 自动交接（context-watch.js／precompact.js）：门槛以「离自动压缩点还剩多少 tokens」计
@@ -126,6 +128,7 @@ function mergeLayer(base, layer) {
   if (typeof layer.overviewSync === "boolean") out.overviewSync = layer.overviewSync;
   if (typeof layer.reportCheck === "boolean") out.reportCheck = layer.reportCheck;
   if (typeof layer.askGate === "boolean") out.askGate = layer.askGate;
+  if (typeof layer.recheckGate === "boolean") out.recheckGate = layer.recheckGate;
   const dp = layer.dispatch;
   if (dp && typeof dp === "object" && !Array.isArray(dp)) {
     const merged = Object.assign({}, base.dispatch);
