@@ -8,6 +8,11 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.js\"",
             "timeout": 5,
             "statusMessage": "Loading engineering discipline..."
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-gate.js\"",
+            "timeout": 10
           }
         ]
       }
@@ -82,6 +87,12 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/stop-gate.js\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/verify-gate.js\"",
+            "timeout": 300,
+            "statusMessage": "Verifying (typecheck / tests)..."
           },
           {
             "type": "command",

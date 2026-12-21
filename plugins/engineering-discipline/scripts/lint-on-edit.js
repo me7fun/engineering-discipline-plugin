@@ -7,7 +7,7 @@
  *   哪些档：副档名 js／jsx／mjs／cjs／ts／tsx／mts／cts／vue，在专案根底下、不在 node_modules。
  *   找设定：从档案所在资料夹往上找到专案根为止，第一个有 eslint.config.*（js／mjs／cjs／ts／mts／cts）或 .eslintrc* 的资料夹，
  *           在那里执行。都没有＝这个专案没用 ESLint，什么都不做。
- *   找 ESLint：从那个资料夹解析专案自己装的 eslint 套件（node_modules），找不到就什么都不做——不会用 npx 下载。
+ *   找 ESLint：从那个资料夹往上找 node_modules/eslint（专案自己装的；全域安装的不用），找不到就什么都不做——不会用 npx 下载。
  *   执行：node <eslint 的 bin> --format json <档案>，逾时（预设 20 秒）就放行。
  *   回报：只报 error（severity 2），最多 10 条「行:栏 规则 讯息」；warning 不报（规则刚上线、先用 warn 的阶段不吵）。
  *         设定 lintOnEdit.warnings: true 才连 warning 一起报。被 ESLint 忽略的档、设定本身坏掉（exit 2）都放行。
@@ -130,20 +130,16 @@ function findConfigDir(file, root) {
 /** 专案自己装的 eslint 的 bin 档；找不到回 "" */
 function findEslintBin(dir) {
   let pkgPath = "";
-  try {
-    pkgPath = require.resolve("eslint/package.json", { paths: [dir] });
-  } catch (_) {
-    let d = dir;
-    for (;;) {
-      const p = path.join(d, "node_modules", "eslint", "package.json");
-      if (fs.existsSync(p)) {
-        pkgPath = p;
-        break;
-      }
-      const up = path.dirname(d);
-      if (up === d) return "";
-      d = up;
+  let d = path.resolve(dir);
+  for (;;) {
+    const p = path.join(d, "node_modules", "eslint", "package.json");
+    if (fs.existsSync(p)) {
+      pkgPath = p;
+      break;
     }
+    const up = path.dirname(d);
+    if (up === d) return "";
+    d = up;
   }
   try {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));

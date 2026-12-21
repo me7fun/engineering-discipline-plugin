@@ -42,6 +42,8 @@ const DEFAULT_CONFIG = {
   recheckGate: true,
   // 派 Agent 没写 model（agent-brief-gate.js）：block＝挡下并附选法（预设）；warn＝只提醒
   modelGate: "block",
+  // 收工前自动验证（verify-gate.js）：程式码有变就跑 tsc --noEmit 与 command；false＝关掉
+  verify: { enabled: true, typecheck: true, command: "", timeoutMs: 180000 },
   // 改档后自动跑专案的 ESLint（lint-on-edit.js）：false＝关掉；或 { enabled, warnings（连 warning 也报）, timeoutMs }
   lintOnEdit: { enabled: true, warnings: false, timeoutMs: 20000 },
   // 调度（dispatch skill）：同时最多几个背景对话、盯状态的间隔秒数
@@ -134,6 +136,16 @@ function mergeLayer(base, layer) {
   if (typeof layer.askGate === "boolean") out.askGate = layer.askGate;
   if (typeof layer.recheckGate === "boolean") out.recheckGate = layer.recheckGate;
   if (layer.modelGate === "block" || layer.modelGate === "warn") out.modelGate = layer.modelGate;
+  if (layer.verify === false) out.verify = false;
+  else if (layer.verify && typeof layer.verify === "object" && !Array.isArray(layer.verify)) {
+    const v = layer.verify;
+    const merged = Object.assign({}, base.verify && typeof base.verify === "object" ? base.verify : DEFAULT_CONFIG.verify);
+    if (typeof v.enabled === "boolean") merged.enabled = v.enabled;
+    if (typeof v.typecheck === "boolean") merged.typecheck = v.typecheck;
+    if (typeof v.command === "string") merged.command = v.command;
+    if (Number.isInteger(v.timeoutMs) && v.timeoutMs >= 5000) merged.timeoutMs = v.timeoutMs;
+    out.verify = merged;
+  }
   if (layer.lintOnEdit === false) out.lintOnEdit = false;
   else if (layer.lintOnEdit && typeof layer.lintOnEdit === "object" && !Array.isArray(layer.lintOnEdit)) {
     const lo = layer.lintOnEdit;

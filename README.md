@@ -10,13 +10,14 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 - **为什么**：修 bug 只盯眼前症状，容易修好 A 弄坏 B，多轮才收敛。
 - **规则**：
-  - 动手前回答五个问题，写成「机制笔记」五行（系统与职责／症状所在／现况为何如此／改什么、牵动谁／怎么验整个系统）。第五行要实际跑过（测试、启动画面截图、log）并附证据，只读程式码推论不算验过。
+  - 动手前回答五个问题，写成「机制笔记」五行（系统与职责／症状所在／现况为何如此／改什么、牵动谁／怎么验整个系统）。第五行要实际跑过（测试、启动画面截图、log）并附证据，只读程式码推论不算验过。修 bug 先写会失败的重现测试再修（写不出自动测试就写可重跑的重现步骤）；新功能先写明输入→输出范例（含边界值，用户确认）再写测试；测试要先看它失败过。
   - 找程式位置先查专案的功能地图（`docs/catalog/`），新增、移除或搬动功能入口时同步更新。
   - 「范围与总帐」：开工先定结案清单、定了就封；任何来源的异常先过三问（使用者正常操作会碰到吗、看得出来或算错或卡住吗、是这次造成的吗），三题都是才这次修，①②是③否记待办另开，①或②不成立只写一行观察（不写进待办或进度档）；每个发现的问题记一行总帐，标明新机制／旧问题重开／自己改出来的，总帐只属于该任务、任务结束时跟进度档一起删（先记一行统计）；进度档只放现况与总帐，现况整份覆写不追加，长期规则写进 CLAUDE.md。
 - **检查时机**：
   - 动手前——主对话这一轮第一次要改正式程式码，而这一轮还没有机制笔记。
   - 派工时——修改类 brief 没附机制笔记。
   - 收工时——宣称修好，回报却没附改动影响声明。
+  - 收工时——程式码有变就自动验证（`verify-gate.js`，Stop hook）：用 git 判断这个对话开始后程式档有没有变（含子代理改的、用 sed 之类 shell 指令改的、已经 commit 的），有变才跑。① 型别检查：专案根有 `tsconfig.json`、专案自己装了 typescript（往上找 node_modules，不用全域的）就跑 `tsc --noEmit`；有变动的档案里的错每次报，其他档案的错同一个对话同一条只报一次（提醒照范围规则处理）。② 测试指令：设定 `verify.command` 才跑（例 `"npm test --silent"`；不自动猜 package.json 的 test，npm init 预设的会永远失败、有的是 watch 模式）。没过就挡下附错误行与输出尾段；没改东西再收工就放行（可能是在问用户），改了再收工会重跑，同一轮连续挡 3 次放行。开场记基准，用户原本就有的未 commit 变动不算。设定 `verify: false` 关掉，或 `{ typecheck, command, timeoutMs }`。测试一整套慢的话，`command` 只放几个关键流程，其余留给 CI。
 
 ### 二、派 agent：分工与选模型
 
@@ -118,6 +119,8 @@ engineering-discipline-plugin/
     │   ├── ask-gate.js                  对话里列了选项却没写进报告或总表就挡一次（Stop）
     │   ├── recheck-gate.js              总帐「舊問題重開」没写检查去向就挡一次（Stop）
     │   ├── lint-on-edit.js              改完档用专案自己的 ESLint 检查那个档（PostToolUse）
+    │   ├── verify-gate.js               程式码有变，收工前跑 tsc --noEmit 与 verify.command（SessionStart 记基准、Stop）
+    │   ├── test-verify-gate.js          verify-gate 测试（node --test，TS_DIR 指向装了 typescript 的资料夹）
     │   ├── test-lint-on-edit.js         lint-on-edit 测试（node --test，ESLINT_DIR 指向装了 eslint 的资料夹）
     │   ├── test-recheck-gate.js         recheck-gate 测试（node --test）
     │   ├── test-agent-brief-gate.js     派工闸门测试（node --test）
