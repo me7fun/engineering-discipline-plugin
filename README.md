@@ -26,7 +26,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
   - 每一只 agent 都明写模型与思考量；依「判错的代价多大、做法定了没」选档；大批派工前先跑一小批量单价。
   - 小改（单档、20 行内、做法已定）：派一只新 agent（Sonnet／中），brief＝机制笔记五行（可以很短）＋相关知识页；它自己验，不另写计划档、不另派复核。超过这个量才实作与复核分开派。
   - 接着做下一件事一律派新 agent，不续用带着长历史的那只（续用每轮都要重读整段历史，一个 5 行修正就能烧掉几十万 token）；修同一改动的复核意见也一样。
-- **检查时机**：派工时看有没有写明模型（只提醒，不挡）；分工目前只有开场注入的文字。
+- **检查时机**：派工时没写明模型（fork、代理定义档自己写了 model 的除外）→ PreToolUse hook 挡下这次派工，原因里附选法（哪类工作用哪个模型、思考量），补上再派；挡在派出去之前，不会先用错的模型跑一轮。选法只在这里出现，不放开场规则。设定 `modelGate: "warn"` 改回只提醒。分工目前只有开场注入的文字。
 
 ### 三、纠正一次就改成自动检查
 
@@ -52,7 +52,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 - **为什么**：一件事一个对话，对话之间要有一个地方看得到「这个系统还有哪些事、各在什么状态」，新对话开场也要自动知道。
 - **规则**：一份总表＝一个系统（例如公会系统），正本是专案主资料夹的 `.claude/overview.md`，固定格式。总表最上面可以有「等你决定」一区（总表-A1：不属于任何一项的问题，像分组、要合并哪些、要不要新增或拆工项；编号一路往下编、不重用，头栏「下一个决定编号」记下一号；回答完就删掉）。系统里的子功能是工项（P1、P2…，每份总表从 1 编；太大的工项拆成子项 P3-1、P3-2…，紧接在母项底下，页面上缩排显示、做完的收起来；母项归拆它的对话，先开母项报告再问拆法，每个子项是一般工项：自己的对话、报告、那一行；子项都完成或放弃，母项才能完成）；跟系统无关、临时插进来的是插件（X1、X2…，全专案一路往下编，不挡总表结束、没做完就带到下一份）。同时只有一份总表；没有分系统时可以只用插件区。一个对话只做一项，收工时只改自己那一行（先重读、精准替换、跑 `overview.py --check`）；新增工项或插件要使用者同意。专案原本有「整个专案一份」的旧报告时，冻结当纪录，没处理完的编号搬进各工项的报告。总表不进 git，只在这台电脑上。给使用者看的总表页面由 `overview.py --page` 转出来发成 Artifact，不手写。每个工项或插件一开工就开自己的决策报告（报告头一行「← 总表」连回总表；总表页面上该项的标题连到报告），编号在各报告里各自从 1 编，跨项目写成 P2-A1；要使用者决定或动手的事一律写进报告并同步总表那一行的「等你」栏，对话里只指向报告。总表结束前要把 todo.md 过一遍（现在修／延后／不修），系统的结论提案进知识库，总表封存到 `.claude/archive/`。
-- **检查时机**：开场 hook 有总表就附上（在 worktree 里开的对话也会找回主资料夹那一份）；回合结束时 Stop hook（`overview-sync.js`）检查这一轮改了进度档（或这个对话写过进度档、这一轮 commit 了）、这一轮却没改总表，就挡下一次提醒同步那一行（同一对话 30 分钟内最多一次；没变就不改；都不另外回报，照原本的话结束；进度档不属于总表任何一项时同一个档只提醒一次；派给 agent 的 commit、关掉自动交接时只有 commit 的轮次看不到；设定 `overviewSync: false` 关掉）；结案检查多一步「更新总表」；`overview.py --check` 检查格式；`build.py --check` 在有总表的专案检查报告头的「← 总表」连结。
+- **检查时机**：开场 hook 有总表就附上，连同总表规则一起（没有总表的专案不印这段规则）；附的总表拿掉状态「完成」「放弃」的列（做越久越多，每个对话都读一遍没用；改总表照旧先重读正本）（在 worktree 里开的对话也会找回主资料夹那一份）；回合结束时 Stop hook（`overview-sync.js`）检查这一轮改了进度档（或这个对话写过进度档、这一轮 commit 了）、这一轮却没改总表，就挡下一次提醒同步那一行（同一对话 30 分钟内最多一次；没变就不改；都不另外回报，照原本的话结束；进度档不属于总表任何一项时同一个档只提醒一次；派给 agent 的 commit、关掉自动交接时只有 commit 的轮次看不到；设定 `overviewSync: false` 关掉）；结案检查多一步「更新总表」；`overview.py --check` 检查格式；`build.py --check` 在有总表的专案检查报告头的「← 总表」连结。
 
 ### 四之三、交接与接续
 
@@ -94,7 +94,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 Claude Code 本身没有内建浏览器工具，Claude in Chrome 只支援 Chrome。`/engineering-discipline:edge-browser` 附 `edge-cdp.js`（纯 node，Node 22+，不用装套件）：启动一个开着遥控埠的独立 Edge，开分页、截图、点击、输入、执行 JS；规则包括独立设定资料夹、只动自己开的分页、不杀全部 Edge。
 
-新增通用规则时照同一个做法：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
+新增通用规则时照同一个做法（开场注入只放找不到时机可挂的规则；只在特定时机才用得到的细节——格式、对照表、某功能的规则——放进那个时机的 hook 讯息或 skill，开场最多留一行指过去）：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
 
 ## 目录
 
@@ -107,7 +107,7 @@ engineering-discipline-plugin/
     ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion、名称含 artifact) / PostToolUse(Edit 类、全部) / Stop / PreCompact
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
-    │   ├── session-start.js             开场注入规则文字（≤60 行）
+    │   ├── session-start.js             开场注入规则文字（≤45 行；只在特定时机用得到的细节放在那个时机的 hook 或 skill）
     │   ├── edit-gate.js                 动手前闸门
     │   ├── agent-brief-gate.js          派工闸门
     │   ├── stop-gate.js                 收工闸门
@@ -120,6 +120,8 @@ engineering-discipline-plugin/
     │   ├── lint-on-edit.js              改完档用专案自己的 ESLint 检查那个档（PostToolUse）
     │   ├── test-lint-on-edit.js         lint-on-edit 测试（node --test，ESLINT_DIR 指向装了 eslint 的资料夹）
     │   ├── test-recheck-gate.js         recheck-gate 测试（node --test）
+    │   ├── test-agent-brief-gate.js     派工闸门测试（node --test）
+    │   ├── test-session-start.js        开场注入测试（node --test）
     │   ├── report-check-gate.js         发布决策报告前自动跑 build.py --check（PreToolUse，名称含 artifact 的工具）
     │   ├── dispatch-watch.js            调度对话盯背景对话的状态，一变就结束（背景执行）
     │   ├── handoff-lib.js               自动交接共用：用量、压缩点、每个对话的交接状态、自动记录
