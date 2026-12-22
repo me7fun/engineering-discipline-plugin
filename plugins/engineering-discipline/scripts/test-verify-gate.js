@@ -33,7 +33,10 @@ function repo({ ts = false, files = {} } = {}) {
     fs.symlinkSync(TSNM, path.join(root, "node_modules"), "junction");
   }
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
-  for (const [f, c] of Object.entries(files)) fs.writeFileSync(path.join(root, f), c);
+  for (const [f, c] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), c);
+  }
   sh(root, ["add", "-A"]);
   sh(root, ["commit", "-q", "-m", "init"]);
   return root;
@@ -168,4 +171,36 @@ test("没装 typescript 或没 tsconfig → 不做型别检查", () => {
   hook(root, home, "SessionStart");
   fs.writeFileSync(path.join(root, "src/a.ts"), "export const a: number = 'x';\n");
   assert.strictEqual(hook(root, home, "Stop"), "");
+});
+
+test("Unity 专案：没设 command → 不挡，只说一次（systemMessage）；设了 command 照跑", () => {
+  const root = repo({ files: { "Assets/A.cs": "class A {}\n" } });
+  fs.mkdirSync(path.join(root, "ProjectSettings"), { recursive: true });
+  fs.writeFileSync(path.join(root, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2022.3.0f1\n");
+  sh(root, ["add", "-A"]);
+  sh(root, ["commit", "-q", "-m", "unity"]);
+  const home = newHome();
+  hook(root, home, "SessionStart");
+  fs.writeFileSync(path.join(root, "Assets/A.cs"), "class A { int x; }\n");
+  const o = JSON.parse(hook(root, home, "Stop"));
+  assert.strictEqual(o.decision, undefined);
+  assert.match(o.systemMessage, /Unity 專案/);
+  fs.writeFileSync(path.join(root, "Assets/A.cs"), "class A { int y; }\n");
+  assert.strictEqual(hook(root, home, "Stop"), "", "同一个专案只说一次");
+  fs.writeFileSync(path.join(root, "Assets/A.cs"), "class A { int z; }\n");
+  const o2 = JSON.parse(hook(root, home, "Stop", null, { verify: { command: "node -e \"process.exit(1)\"" } }));
+  assert.strictEqual(o2.decision, "block", "改 .cs 会触发；设了 command 照跑");
+});
+
+test("Cocos 专案：有 tsconfig 但没装 typescript → 说一次怎么装，不挡", () => {
+  const root = repo({ files: { "package.json": JSON.stringify({ name: "g", creator: { version: "3.8.5" } }), "tsconfig.json": "{}", "assets/a.ts": "export const a = 1;\n" } });
+  const home = newHome();
+  hook(root, home, "SessionStart");
+  fs.writeFileSync(path.join(root, "assets/a.ts"), "export const a = 2;\n");
+  const o = JSON.parse(hook(root, home, "Stop"));
+  assert.strictEqual(o.decision, undefined);
+  assert.match(o.systemMessage, /npm i -D typescript/);
+  fs.writeFileSync(path.join(root, "assets/a.ts"), "export const a = 3;\n");
+  assert.strictEqual(hook(root, home, "Stop"), "");
+  assert.strictEqual(V.projectType(root), "cocos");
 });

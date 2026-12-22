@@ -17,7 +17,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
   - 动手前——主对话这一轮第一次要改正式程式码，而这一轮还没有机制笔记。
   - 派工时——修改类 brief 没附机制笔记。
   - 收工时——宣称修好，回报却没附改动影响声明。
-  - 收工时——程式码有变就自动验证（`verify-gate.js`，Stop hook）：用 git 判断这个对话开始后程式档有没有变（含子代理改的、用 sed 之类 shell 指令改的、已经 commit 的），有变才跑。① 型别检查：专案根有 `tsconfig.json`、专案自己装了 typescript（往上找 node_modules，不用全域的）就跑 `tsc --noEmit`；有变动的档案里的错每次报，其他档案的错同一个对话同一条只报一次（提醒照范围规则处理）。② 测试指令：设定 `verify.command` 才跑（例 `"npm test --silent"`；不自动猜 package.json 的 test，npm init 预设的会永远失败、有的是 watch 模式）。没过就挡下附错误行与输出尾段；没改东西再收工就放行（可能是在问用户），改了再收工会重跑，同一轮连续挡 3 次放行。开场记基准，用户原本就有的未 commit 变动不算。设定 `verify: false` 关掉，或 `{ typecheck, command, timeoutMs }`。测试一整套慢的话，`command` 只放几个关键流程，其余留给 CI。
+  - 收工时——程式码有变就自动验证（`verify-gate.js`，Stop hook）：用 git 判断这个对话开始后程式档有没有变（含子代理改的、用 sed 之类 shell 指令改的、已经 commit 的），有变才跑。① 型别检查：专案根有 `tsconfig.json`、专案自己装了 typescript（往上找 node_modules，不用全域的）就跑 `tsc --noEmit`；有变动的档案里的错每次报，其他档案的错同一个对话同一条只报一次（提醒照范围规则处理）。② 测试指令：设定 `verify.command` 才跑（例 `"npm test --silent"`；不自动猜 package.json 的 test，npm init 预设的会永远失败、有的是 watch 模式）。没过就挡下附错误行与输出尾段；没改东西再收工就放行（可能是在问用户），改了再收工会重跑，同一轮连续挡 3 次放行。开场记基准，用户原本就有的未 commit 变动不算。程式档含 ts／js／vue／cs。自动判断专案类型：Cocos Creator（`package.json` 有 `creator` 栏位）跑 tsc，专案没装 typescript 时跟用户说一次怎么装（不挡）；Unity（有 `ProjectSettings/ProjectVersion.txt`）没设 `verify.command` 就不跑——编辑器开着同一个专案时命令列的 Unity 开不起来，产生的 .csproj 也不适合 dotnet build——第一次跟用户说一次（每个专案只说一次，不挡），设了 command 就照跑。设定 `verify: false` 关掉，或 `{ typecheck, command, timeoutMs }`。测试一整套慢的话，`command` 只放几个关键流程，其余留给 CI。
 
 ### 二、派 agent：分工与选模型
 

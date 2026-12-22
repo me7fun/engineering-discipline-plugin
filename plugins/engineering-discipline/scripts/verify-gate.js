@@ -6,7 +6,12 @@
  *   有没有变：用 git 看，不看对话纪录——子代理改的、用 sed 之类 shell 指令改的也看得到。
  *     指纹＝HEAD＋目前所有「有变动的程式档」（git status，含未追踪）的路径与内容。开场（SessionStart）记一次基准；
  *     收工时指纹跟上次判过的不同，而且差在程式档（内容变了，或新 commit 动到程式档），才跑。
- *     程式档：ts／tsx／mts／cts／js／jsx／mjs／cjs／vue。不是 git 专案就什么都不做。
+ *     程式档：ts／tsx／mts／cts／js／jsx／mjs／cjs／vue／cs。不是 git 专案就什么都不做。
+ *   专案类型（自动判断）：
+ *     Unity（有 ProjectSettings/ProjectVersion.txt）：编辑器开着同一个专案时命令列开不起来（batchmode 会失败），
+ *       产生的 .csproj 也写死 Unity 自己的编译器路径，dotnet build 不可靠——所以没设 verify.command 就不跑，
+ *       第一次碰到时用 systemMessage 跟用户说一次（每个专案只说一次），不挡。设了 command 就照跑。
+ *     Cocos Creator（package.json 有 creator 栏位）：跑 tsc；专案没装 typescript 时第一次跟用户说一次怎么装，不挡。
  *   跑什么（照顺序）：
  *     1. 型别检查：专案根有 tsconfig.json、而且专案自己装了 typescript → node <tsc> --noEmit -p tsconfig.json。
  *        错误分两类：落在有变动的档案里的每次都报；其他档案的（多半原本就有，也可能是这次牵动的）同一个对话同一条只报一次。
@@ -28,7 +33,7 @@ const crypto = require("crypto");
 const { spawnSync } = require("child_process");
 const lib = require("./lib");
 
-const CODE_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue)$/i;
+const CODE_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|cs)$/i;
 const MAX_ITEMS = 10;
 const MAX_BLOCKS = 3;
 const TAIL_CHARS = 3000;
@@ -208,6 +213,37 @@ function list(errs) {
   return items + (errs.length > MAX_ITEMS ? `\n- ……還有 ${errs.length - MAX_ITEMS} 條` : "");
 }
 
+/** "unity"／"cocos"／"" */
+function projectType(root) {
+  if (fs.existsSync(path.join(root, "ProjectSettings", "ProjectVersion.txt"))) return "unity";
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    if (pkg && typeof pkg === "object" && pkg.creator) return "cocos";
+  } catch (_) {}
+  return "";
+}
+
+/** 每个专案只说一次的提示：说过回 false */
+function notifyOnce(root, key) {
+  const id = crypto.createHash("sha1").update(path.resolve(root).toLowerCase() + "\n" + key).digest("hex").slice(0, 16);
+  const f = path.join(os.homedir(), ".claude", "engineering-discipline", "verify-gate", "notified-" + id);
+  if (fs.existsSync(f)) return false;
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, new Date().toISOString());
+  } catch (_) {}
+  return true;
+}
+
+const UNITY_MSG =
+  `${lib.TAG} 這是 Unity 專案：收工前自動驗證（verify-gate）不會跑。編輯器開著同一個專案時命令列的 Unity 開不起來，` +
+  "Unity 產生的 .csproj 也不適合用 dotnet build 編譯，目前沒有可靠的自動檢查。之後有能在命令列跑完的檢查，" +
+  "寫進 .claude/engineering-discipline.config.json 的 verify.command 就會照跑。（這則每個專案只出現一次）";
+
+const COCOS_NO_TS_MSG =
+  `${lib.TAG} 這是 Cocos Creator 專案，但專案的 node_modules 裡沒有 typescript，收工前的型別檢查（tsc --noEmit）會跳過。` +
+  "要用的話在專案根目錄執行 npm i -D typescript，再請 Claude 跑一次 tsc --noEmit 確認跑得起來。（這則每個專案只出現一次）";
+
 function onStop(data, root, cfg) {
   const s = settings(cfg);
   if (!s.enabled) return null;
@@ -230,6 +266,15 @@ function onStop(data, root, cfg) {
     }
     return null;
   }
+
+  const type = projectType(root);
+  if (type === "unity" && !s.command) {
+    st.fp = { head: snap.head, hash: snap.hash };
+    saveState(data.session_id, st);
+    return notifyOnce(root, "unity") ? { systemMessage: UNITY_MSG } : null;
+  }
+  let notice = "";
+  if (type === "cocos" && s.typecheck && fs.existsSync(path.join(root, "tsconfig.json")) && !findLocalPkg(root, "typescript") && notifyOnce(root, "cocos-no-ts")) notice = COCOS_NO_TS_MSG;
 
   const parts = [];
   const changedSet = new Set(snap.files.map((f) => f.toLowerCase()));
@@ -259,7 +304,7 @@ function onStop(data, root, cfg) {
   if (!parts.length) {
     st.blocks = 0;
     saveState(data.session_id, st);
-    return null;
+    return notice ? { systemMessage: notice } : null;
   }
   st.blocks = (st.blocks || 0) + 1;
   saveState(data.session_id, st);
@@ -303,4 +348,4 @@ if (require.main === module) {
     .catch(() => process.exit(0));
 }
 
-module.exports = { settings, changedCodeFiles, parseTsc, onStop, onSessionStart };
+module.exports = { settings, changedCodeFiles, parseTsc, projectType, onStop, onSessionStart };
