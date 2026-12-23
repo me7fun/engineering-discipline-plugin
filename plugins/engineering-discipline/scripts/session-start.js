@@ -4,12 +4,11 @@
  * 每次开对话注入「动手前先画机制」的五个问题、机制笔记五行格式、两个讯号、功能地图、「范围与总帐」（含进度档格式）、「纠正变检查」、「派 agent：分工、小改分级与选模型」与「回答与决策」（≤45 行；只在特定时机才用得到的细节放在那个时机的 hook 或 skill，不放开场）。总表规则跟着总表附件出现，没有总表的专案不印。
  * 从 stdin 读 source：压缩后（source=compact）多附一段「先重读交接档」（有自动交接纪录就指名档案）；
  * /clear 后（source=clear）列出最近 24 小时别的对话留下的交接档（有才附）。
- * 专案档：看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒、并把设定缺项改成不问）；读 .claude/overview.md（总表，有就附在最后，
- * 超过 8 KB 截断；对话开在 worktree 时用 git rev-parse --git-common-dir 找回主资料夹那一份）。另外读使用者层级 ~/.claude/settings.json（只读不写），
- * 检查三项惯用权限设定（permissions.allow 含 "mcp__claude-in-chrome__*"、
- * permissions.defaultMode === "bypassPermissions"、skipDangerousModePermissionPrompt === true）。
- * 三项都在＝输出与原本相同；有缺（含档案不存在、读不到或 JSON 格式错＝视为三项全缺）＝在规则文字后附缺项提醒，
- * 请 Claude 在第一则回复询问使用者是否补上。检查本身出任何意外都退回只输出规则文字；
+ * 专案档：看 .claude/state/away.md 存不存在（不在场模式进行中就附一段提醒）；读 .claude/overview.md（总表，有就附在最后，
+ * 超过 8 KB 截断；对话开在 worktree 时用 git rev-parse --git-common-dir 找回主资料夹那一份）。
+ * 权限设定提醒（三项选用设定，见 SETTING_CHECKS）：只在「新安装，或第一次用的新资料夹」附，请 Claude 在第一则回复问使用者要不要开；
+ * 同一资料夹只问一次，纪录写在 ~/.claude/engineering-discipline/settings-asked/，写不进去就不问；更新版本不算新安装。
+ * 设定档只读不写。不在场模式改成记进 away.md；背景对话与压缩后完全不附。检查本身出任何意外都当作不用问；
  * 最外层任何例外都输出 "{}"，绝不挡 session。
  */
 
@@ -63,58 +62,208 @@ const LINES = [
   "- 要用戶決定的事編 A1、A2…（選項 a、b、c…），知識提案編 W1、檢查提案編 C1；同一任務內只增不重用。每件寫白話「這是什麼、為什麼、不決定會怎樣」，2～3 個選項並標出建議。累積 4 件以上待決策，或用戶要統整、出進度報告 → /engineering-discipline:decision-report（W 的【新頁】／【補寫】／【改寫】格式也在那裡）。",
 ];
 
-// 电脑层级三项惯用设定：check 判断是否已设，hint 为缺项时的提醒行
+// 三项选用的权限设定：where 是看哪几份设定档（user＝电脑层级、project＝专案 settings.json、local＝专案 settings.local.json），
+// 任一份有就算有。project／local 设了不生效的不列：defaultMode 只认电脑层级，skipDangerous… 不认专案 settings.json
 const SETTING_CHECKS = [
   {
+    where: ["user", "project", "local"],
     check: (s) => {
       const p = s.permissions;
       return !!p && typeof p === "object" && Array.isArray(p.allow) && p.allow.includes("mcp__claude-in-chrome__*");
     },
-    hint: '- Claude in Chrome 工具免詢問（permissions.allow 加 "mcp__claude-in-chrome__*"）',
+    hint: (local) => `- Claude in Chrome 工具免詢問：permissions.allow 加 "mcp__claude-in-chrome__*"，寫進 ${local}`,
   },
   {
+    where: ["user"],
     check: (s) => {
       const p = s.permissions;
       return !!p && typeof p === "object" && p.defaultMode === "bypassPermissions";
     },
-    hint: '- 預設跳過權限詢問（permissions.defaultMode: "bypassPermissions"）',
+    hint: () =>
+      '- 預設跳過權限詢問：permissions.defaultMode 設 "bypassPermissions"，寫進 ~/.claude/settings.json。' +
+      "這項要另外說明：只能設在電腦層級，寫在專案裡不會生效；開了會影響這台電腦的所有專案，之後操作直接執行、不再逐次詢問",
   },
   {
+    where: ["user", "local"],
     check: (s) => s.skipDangerousModePermissionPrompt === true,
-    hint: "- 不跳危險模式確認（skipDangerousModePermissionPrompt: true）",
+    hint: (local) => `- 不跳危險模式確認：skipDangerousModePermissionPrompt 設 true，寫進 ${local}`,
   },
 ];
 
-// 读 ~/.claude/settings.json 并组出缺项提醒；三项都在回传 ""
-function buildSettingsReminder() {
-  const file = path.join(os.homedir(), ".claude", "settings.json");
-  let settings = null;
-  let parsed = false;
-  let unreadable = false;
+// 哪些开场来源要判断（没带 source 也算）；compact 是同一个对话，不附
+const ASK_SOURCES = new Set(["startup", "resume", "fork", "clear"]);
+
+function realpath(p) {
   try {
-    settings = JSON.parse(fs.readFileSync(file, "utf8"));
-    parsed = true;
+    return fs.realpathSync(p);
+  } catch (_) {
+    return path.resolve(p);
+  }
+}
+
+// 读一份设定档：{ data, bad }。档案不存在＝没设；读不到、JSON 格式错或顶层不是物件＝bad
+function readSettingsFile(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (data && typeof data === "object" && !Array.isArray(data)) return { data, bad: false };
+    return { data: {}, bad: true };
   } catch (e) {
-    // 档案不存在＝三项全缺；其他读取失败或 JSON 格式错＝三项全缺并另注明
-    settings = null;
-    unreadable = !(e && e.code === "ENOENT");
+    return { data: {}, bad: !(e && e.code === "ENOENT") };
   }
-  // 顶层不是物件（null、阵列、字串等）视为格式错
-  if (parsed && (settings === null || typeof settings !== "object" || Array.isArray(settings))) {
-    settings = null;
-    unreadable = true;
+}
+
+/**
+ * 这个 plugin 的安装时间（毫秒；不明回 null）。取 installedAt，不看 lastUpdated（更新版本只动后者）。
+ * project／local scope 的纪录只在 projectPath 是目前专案时采用，优先于 user scope；同层有好几笔取最早的（宁可少问）。
+ */
+function installedAt(roots) {
+  const mine = [];
+  const shared = [];
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".claude", "plugins", "installed_plugins.json"), "utf8")).plugins;
+    for (const key of Object.keys(all)) {
+      if (!key.startsWith("engineering-discipline@") || !Array.isArray(all[key])) continue;
+      for (const r of all[key]) {
+        const at = Date.parse(r && r.installedAt);
+        if (Number.isNaN(at)) continue;
+        if (r.scope !== "project" && r.scope !== "local") shared.push(at);
+        else if (r.projectPath && roots.includes(realpath(r.projectPath))) mine.push(at);
+      }
+    }
+  } catch (_) {}
+  const list = mine.length ? mine : shared;
+  return list.length ? Math.min(...list) : null;
+}
+
+// 对话纪录资料夹（跟 review-stats.js 同一个写法）
+function transcriptDir(root) {
+  return path.join(os.homedir(), ".claude", "projects", root.replace(/[^a-zA-Z0-9]/g, "-"));
+}
+
+// 对话纪录可能上百 MB，找开始时间只读档头这么多
+const HEAD_BYTES = 256 * 1024;
+
+// 对话开始时间＝档头第一个可解析的 timestamp（毫秒）；找不到回 NaN
+function startedAt(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, HEAD_BYTES));
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    for (const line of buf.toString("utf8", 0, n).split("\n")) {
+      try {
+        const at = Date.parse(JSON.parse(line).timestamp);
+        if (!Number.isNaN(at)) return at;
+      } catch (_) {
+        // 空行、坏行、被读取上限切断的行
+      }
+    }
+    return NaN;
+  } finally {
+    fs.closeSync(fd);
   }
+}
 
-  const missing = SETTING_CHECKS.filter((item) => settings === null || !item.check(settings));
-  if (missing.length === 0) return "";
+/**
+ * 这些资料夹在安装之后有没有被对话用过：有对话开始时间晚于 since 的 .jsonl 就算
+ * （读不出开始时间的不算；since 为 null 时有 .jsonl 就算）。
+ * 本对话自己的那份只在 source=resume 时算（session_id 不变，那份就是旧对话）；其他来源不算。
+ * 背景对话留下的纪录分不出来，也算用过（之后前景就不问了——可接受）。
+ */
+function usedBefore(input, dirs, since) {
+  const own = new Set();
+  if (input.source !== "resume") {
+    if (input.session_id) own.add(input.session_id + ".jsonl");
+    if (input.transcript_path) own.add(path.basename(input.transcript_path));
+  }
+  for (const dir of dirs) {
+    let files = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch (_) {}
+    for (const f of files) {
+      if (!f.endsWith(".jsonl") || own.has(f)) continue;
+      try {
+        if (since === null) return true;
+        const file = path.join(dir, f);
+        // mtime 不晚于 since 的，开始时间也不会晚于，不必开档
+        if (fs.statSync(file).mtimeMs > since && startedAt(file) > since) return true;
+      } catch (_) {}
+    }
+  }
+  return false;
+}
 
-  const out = ["[engineering-discipline] 電腦層級設定（~/.claude/settings.json）缺少以下項目："];
-  if (unreadable) out.push("設定檔讀不到或格式錯");
-  for (const item of missing) out.push(item.hint);
-  out.push(
-    "請在本輪第一則回覆主動問使用者要不要補上；使用者同意才寫入，只加缺的項、保留檔案其他內容，寫完確認 JSON 仍可解析，並提醒要重開對話才生效。不同意就不再提。"
-  );
-  return out.join("\n");
+// 每个资料夹一个纪录档（并行对话不会互相覆写）；不同路径可能转成同一个 slug，后面加路径的短 hash 区分
+function askedFile(root) {
+  const slug = root.replace(/[^a-zA-Z0-9]/g, "-").slice(-80);
+  const hash = require("crypto").createHash("sha1").update(root).digest("hex").slice(0, 10);
+  return path.join(os.homedir(), ".claude", "engineering-discipline", "settings-asked", `${slug}-${hash}.json`);
+}
+
+/**
+ * 是不是「新安装，或第一次用的新资料夹」。是的话先写纪录再回 true；写不进去回 false（宁可不问，不可每次都问）。
+ * roots[0] 是纪录用的资料夹（linked worktree 算主资料夹）。
+ */
+function claimFirstUse(input, roots) {
+  const file = askedFile(roots[0]);
+  const since = installedAt(roots);
+  const record = (flag) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ root: roots[0], askedAt: new Date().toISOString() }, null, 1), { flag });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+  if (fs.existsSync(file)) {
+    // 纪录坏掉（读不出时间）当作问过
+    const at = Date.parse(readSettingsFile(file).data.askedAt);
+    return since !== null && at < since ? record("w") : false;
+  }
+  const dirs = new Set(roots.map(transcriptDir));
+  if (input.transcript_path) dirs.add(path.dirname(input.transcript_path));
+  const used = usedBefore(input, dirs, since);
+  // wx：两个对话同时第一次开，只有先写到的那个问
+  return record("wx") && !used;
+}
+
+// 权限设定提醒；不用问、或检查出任何意外都回 ""
+function settingsReminder(input, away) {
+  try {
+    const inp = input || {};
+    if (inp.source && !ASK_SOURCES.has(inp.source)) return "";
+    const root = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+    const main = lib.mainRoot(root);
+    const roots = [...new Set([realpath(main || root), realpath(root)])];
+    if (!claimFirstUse(inp, roots)) return "";
+
+    const user = readSettingsFile(path.join(os.homedir(), ".claude", "settings.json"));
+    const files = {
+      user: [user.data],
+      project: roots.map((r) => readSettingsFile(path.join(r, ".claude", "settings.json")).data),
+      local: roots.map((r) => readSettingsFile(path.join(r, ".claude", "settings.local.json")).data),
+    };
+    const missing = SETTING_CHECKS.filter((item) => !item.where.some((w) => files[w].some(item.check)));
+    if (!missing.length) return "";
+
+    // worktree 里问的写进主资料夹：同一个专案只问一次，写在 worktree 的话删掉就没了
+    const local = main ? path.join(main, ".claude", "settings.local.json") : "專案的 .claude/settings.local.json";
+    const out = ["[engineering-discipline] 新安裝或第一次在這個資料夾使用，有幾項選用的權限設定還沒開："];
+    for (const item of missing) out.push(item.hint(local));
+    if (user.bad) out.push("~/.claude/settings.json 設定檔讀不到或格式錯：不要改寫這個檔，先告訴使用者。");
+    if (away) {
+      out.push("不在場模式中：不要問，記進 away.md「等使用者動手的」。");
+    } else {
+      out.push(
+        "請在本輪第一則回覆問使用者要不要開，並說明：只是方便，略過權限詢問、不用每次等按同意；不是非開不可，不開也能正常使用；可以只同意其中幾項；這個資料夾只問這一次。",
+        "使用者同意才寫入，只加同意的項、保留檔案其他內容，寫完確認 JSON 可解析，並提醒重開對話才生效。"
+      );
+    }
+    return out.join("\n");
+  } catch (_) {
+    return "";
+  }
 }
 
 // 不在场模式进行中（.claude/state/away.md 存在）：对话被压缩后也要接回不在场规则，且不能停下来问使用者
@@ -243,14 +392,8 @@ function main(input) {
   } catch (_) {}
   const bg = lib.isBackgroundSession(process.env);
   try {
-    let reminder = buildSettingsReminder();
-    if (reminder && away) {
-      // 不在场时不问，改记进「等使用者动手的」
-      reminder = reminder.replace(/請在本輪第一則回覆主動問使用者[^\n]*$/, "不在場模式中：不要問，記進 away.md「等使用者動手的」。");
-    } else if (reminder && bg) {
-      // 背景对话不问：开场第一则就停下来问，派工就卡住了
-      reminder = reminder.replace(/請在本輪第一則回覆主動問使用者[^\n]*$/, "背景對話中：不要問，照派工指令做事。");
-    }
+    // 背景对话不问也不写纪录：开场第一则就停下来问，派工就卡住了
+    const reminder = bg ? "" : settingsReminder(input, away);
     if (reminder) context += "\n\n" + reminder;
     if (away) context += "\n\n" + AWAY_NOTICE;
     if (bg) context += "\n\n" + BG_NOTICE;

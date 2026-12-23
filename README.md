@@ -4,7 +4,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 **用途**：不分专案的工作纪律。规则只写成文字，对话一长就会被稀释，所以用 hook 放进流程：开对话时自动带入规则，在该检查的时机自动检查。纯 node、无相依。
 
-目前收八组规则，另附一个回覆风格与一个操控 Edge 的工具：
+目前收八组规则，另附一个回覆风格、一个操控 Edge 的工具与一个权限设定提醒：
 
 ### 一、修改前先画机制
 
@@ -73,7 +73,7 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 - **为什么**：一个对话只做一项，开发速度慢；子代理又不能跟使用者直接对话。Claude Code 的背景对话（`claude --bg`）是完整、独立的对话：在背后自己跑、有自己的 context、会载入同一套 plugin 规则与总表，使用者可以 `claude attach` 进去直接对话，也能用 `claude agents` 一次看全部。
 - **规则**（`/engineering-discipline:dispatch`）：开始前先载入 overview 与 decision-report skill。要使用者决定的事调度对话也不在对话里问：属于某一项的请那一项的背景对话写进它的报告，不属于任何一项的（分组、合并哪些）写进总表「等你决定」。使用者说「P3 拆开来做」时，调度对话就是母项的对话：先开母项报告，拆法、分组、授权写成母项报告的 A，同意后才把子项加进总表，再把子项当一般工项派工（同一条队伍的子项可以沿用同一个 worktree；依赖别的子项的，等依赖都完成，从它们完成时的 commit 开）；母项的进度档就是调度纪录（照交接格式，第一行写接续要载入的 skill）。使用者说「平行做 P5、P6、P8」，这个对话当调度员——读总表与各项计划，会改到同一批档案的排队，其余同时开（`dispatch.maxParallel`，预设 3），预设只派「排队」的项目，分组连同要授权的 git 动作给使用者确认一次；每一项先开好自己的 worktree（`.claude/worktrees/<编号>-<简称>`），在子 shell 里用 `claude --bg --name P5 --disallowedTools AskUserQuestion -- "<派工指令>"` 开背景对话（派工指令用 heredoc 传）。开 worktree、开背景对话、盯状态由调度对话自己做（分工规则的例外）。派工指令固定写：照总表第 5 节开报告、维护那一行；只在自己的 worktree 改档（总表与 todo.md 在主资料夹，是例外）；问题写进报告并用一般文字问、问完就停；被检查挡下就停下来回报，不准写授权档；不 push、不合并；总表那一行的状态要跟实际一致。调度对话用背景执行跑 `scripts/dispatch-watch.js --record <调度纪录档名> P5=<对话编号> P6=<对话编号>:parked …`：定时查 `claude agents --json --all`，盯着的对话一停下来（含一开始就停着、编号找不到）就结束，印出判读、总表那一行、log 尾段；等你、卡住、卡在视窗的加 `:parked` 一起盯（停着不变不报；使用者自己 attach 回答后它接着做完、状态或总表那一行有变就报，失败、不在清单上的不列；比对基准存在 `.claude/state/dispatch-watch.<调度纪录档名>.json`，两个 watcher 之间的变化也不漏，总表那一行读到空的当「不知道」）；同一个调度对话同时只留一个 watcher（新开的写进 `.claude/state/dispatch-watch.<调度纪录档名>.owner`，旧的下一轮或报告前看到就安静结束，exit 4；不同调度对话档名不同、各盯各的；`--record` 取档名，中文也行；新档还没有时读旧版的 `dispatch-watch.json`。调度进行中升级 plugin 的，先等旧版 watcher 结束再开新的，免得报两次），调度对话压缩后照交接重开不会重复报；「进行中却停了」同一项只提醒一次（调度纪录记「已提醒」），第二次当卡住；以总表那一行判断完成／等你／卡住，做完的自动接下一个排队的，等你的跟使用者说一声，被 git 检查挡的问使用者授权后转讯息请它重试，卡在视窗的请使用者 attach 或用手机回覆。使用者在调度对话打「P5-A1-a」或「P5 回好了」，调度对话用 SendMessage 转给那个背景对话。全部做完列出各分支，合并照专案 git 规则，使用者同意后才停掉背景对话、移除 worktree。
-- **检查时机**：PreToolUse hook（`bg-ask-gate.js`，matcher `AskUserQuestion`）在背景对话（有 `CLAUDE_JOB_DIR`、且没有 `CLAUDE_CODE_SESSION_ATTENDED=1`）里挡掉选择题视窗——那种视窗要有人亲手按才会关，转过去的答案收不到；派工时的 `--disallowedTools` 是第一道，这是第二道，也涵盖使用者自己手动开的背景对话。背景对话开场 hook 另附一段背景对话说明，设定缺项不问，也不算不在场模式；总表整个 repo 共用一份，对话开在子资料夹或 linked worktree 都会找主 checkout 那一份；不在场模式（开场与压缩摘要同一套判断）与 plugin 设定档只在 linked worktree 才回退到主资料夹（设定档每个档各自回退，worktree 没有的那个读主资料夹的；一般 checkout 与子资料夹不往上找，路径经过符号连结也不会误判）。背景对话照该资料夹的预设权限模式启动，不是 bypassPermissions 的话改 `.claude/` 底下的档会卡在权限询问，调度时先问使用者要不要加 `--permission-mode`。
+- **检查时机**：PreToolUse hook（`bg-ask-gate.js`，matcher `AskUserQuestion`）在背景对话（有 `CLAUDE_JOB_DIR`、且没有 `CLAUDE_CODE_SESSION_ATTENDED=1`）里挡掉选择题视窗——那种视窗要有人亲手按才会关，转过去的答案收不到；派工时的 `--disallowedTools` 是第一道，这是第二道，也涵盖使用者自己手动开的背景对话。背景对话开场 hook 另附一段背景对话说明，不附权限设定提醒，也不算不在场模式；总表整个 repo 共用一份，对话开在子资料夹或 linked worktree 都会找主 checkout 那一份；不在场模式（开场与压缩摘要同一套判断）与 plugin 设定档只在 linked worktree 才回退到主资料夹（设定档每个档各自回退，worktree 没有的那个读主资料夹的；一般 checkout 与子资料夹不往上找，路径经过符号连结也不会误判）。背景对话照该资料夹的预设权限模式启动，不是 bypassPermissions 的话改 `.claude/` 底下的档会卡在权限询问，调度时先问使用者要不要加 `--permission-mode`。
 
 ### 五、回答与决策
 
@@ -95,6 +95,21 @@ Claude Code marketplace，只含一个 plugin：`engineering-discipline`。
 
 Claude Code 本身没有内建浏览器工具，Claude in Chrome 只支援 Chrome。`/engineering-discipline:edge-browser` 附 `edge-cdp.js`（纯 node，Node 22+，不用装套件）：启动一个开着遥控埠的独立 Edge，开分页、截图、点击、输入、执行 JS；规则包括独立设定资料夹、只动自己开的分页、不杀全部 Edge。
 
+### 权限设定提醒（每个资料夹只问一次）
+
+新安装，或第一次在某个资料夹用这个 plugin 时，开场 hook 请 Claude 问一次要不要开下面三项。只是方便：略过权限询问、不用每次等按同意；不是非开不可，不开也能正常使用。只列还没开的，可以只同意其中几项，同意才写入。
+
+| 设定 | 看哪里算有开 | 同意后写进 |
+|---|---|---|
+| Claude in Chrome 工具免询问（`permissions.allow` 含 `mcp__claude-in-chrome__*`） | 电脑层级、专案 `settings.json`、专案 `settings.local.json` 任一份 | 专案 `.claude/settings.local.json` |
+| 预设跳过权限询问（`permissions.defaultMode: "bypassPermissions"`） | 只看电脑层级（写在专案里不会生效） | `~/.claude/settings.json`，会影响这台电脑的所有专案 |
+| 不跳危险模式确认（`skipDangerousModePermissionPrompt: true`） | 电脑层级、专案 `settings.local.json`（专案 `settings.json` 无效） | 专案 `.claude/settings.local.json` |
+
+- **只问一次**：问过就记在 `~/.claude/engineering-discipline/settings-asked/`（每个资料夹一个档），不管答什么都不再问。更新 plugin 版本不算新安装，移除后重新安装才算。纪录写不进去就不问。
+- **用过的旧资料夹不问**：没有纪录、但安装之后已经有别的对话开始过的资料夹，当作用过，只补写纪录；接续（resume）旧对话时，该对话自己也算在内。开始时间取对话纪录档头（最多 256 KB）第一个 `timestamp`，读不到的不算。背景对话留下的纪录分不出来，也算用过。
+- linked worktree 跟主资料夹算同一个；在 worktree 里同意的，专案那几项写进主资料夹。
+- 不在场模式不问，改记进 `away.md`；背景对话与压缩后不附。
+
 新增通用规则时照同一个做法（开场注入只放找不到时机可挂的规则；只在特定时机才用得到的细节——格式、对照表、某功能的规则——放进那个时机的 hook 讯息或 skill，开场最多留一行指过去）：规则文字加进开场注入，需要检查的加进对应时机的 hook，README 在这里加一组。
 
 ## 目录
@@ -108,7 +123,7 @@ engineering-discipline-plugin/
     ├── hooks/hooks.json                 SessionStart / PreToolUse(Edit 类、Agent、AskUserQuestion、名称含 artifact) / PostToolUse(Edit 类、全部) / Stop / PreCompact
     ├── scripts/
     │   ├── lib.js                       设定读取、分类器、读「本轮」对话纪录（三个闸门共用同一把尺）
-    │   ├── session-start.js             开场注入规则文字（≤45 行；只在特定时机用得到的细节放在那个时机的 hook 或 skill）
+    │   ├── session-start.js             开场注入规则文字（≤45 行；只在特定时机用得到的细节放在那个时机的 hook 或 skill）、权限设定提醒
     │   ├── edit-gate.js                 动手前闸门
     │   ├── agent-brief-gate.js          派工闸门
     │   ├── stop-gate.js                 收工闸门
